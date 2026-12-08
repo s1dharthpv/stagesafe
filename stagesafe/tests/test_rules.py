@@ -161,3 +161,13 @@ class TestRulesFile(unittest.TestCase):
 			p.write_text("extends: default\n")
 			with self.assertRaises(RulesError):
 				load_rules(path=p, _allow_extends=False)
+
+	def test_clear_sessions_defaults_on_and_extends_respects_explicit_off(self):
+		self.assertTrue(load_rules("default")["scrub"]["clear_sessions"])
+		import tempfile
+		from pathlib import Path
+
+		with tempfile.TemporaryDirectory() as d:
+			p = Path(d) / "m.yaml"
+			p.write_text("extends: default\nscrub:\n  clear_sessions: false\n")
+			self.assertFalse(load_rules(path=p)["scrub"]["clear_sessions"])

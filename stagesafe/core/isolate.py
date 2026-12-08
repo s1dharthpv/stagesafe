@@ -1,7 +1,8 @@
 """Isolate step: cut a restored site off from the outside world.
 
-plan() only reads. apply() writes but never commits, so the caller can roll everything back
-on error. The one non-transactional piece (pausing the scheduler in site_config) is finalize(),
+plan() only reads. apply() writes but never commits and never clears the cache (the runner does
+that AFTER the commit, otherwise a running worker could re-cache the old rows), so the caller
+can roll everything back on error. The one non-transactional piece (pausing the scheduler in site_config) is finalize(),
 which the caller runs after a successful commit.
 """
 
@@ -211,7 +212,6 @@ def apply_plan(plan):
 			disable_scheduler()
 		else:
 			raise ValueError(f"Unknown action kind: {a.kind}")
-	frappe.clear_cache()
 
 
 def finalize(plan):

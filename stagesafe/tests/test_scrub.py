@@ -11,7 +11,8 @@ from stagesafe.core.rules import validate_rules
 
 
 def rules(**scrub_rules):
-	return validate_rules({"scrub": scrub_rules})
+	"""Scrub rules with sessions left alone unless a test asks, so tests stay independent."""
+	return validate_rules({"scrub": {"clear_sessions": False, **scrub_rules}})
 
 
 def make_contact(first, email):
@@ -157,3 +158,21 @@ class TestScrub(IntegrationTestCase):
 		r = rules(reset_passwords=False, mask=[{"doctype": "User", "fields": {"mobile_no": "blank"}}])
 		scrub.apply_plan(scrub.build_plan(r), "salt", "unused")  # two '' would violate the unique index
 		self.assertEqual([frappe.db.get_value("User", e, "mobile_no") for e in emails], [None, None])
+
+	def test_sessions_are_cleared_so_restored_prod_sessions_do_not_survive(self):
+		frappe.db.sql(
+			"insert into tabSessions (user, sid, sessiondata, ipaddress, lastupdate, status) values "
+			"('Administrator', 'ss-sid-1', '{}', '1.2.3.4', now(), 'Active'), "
+			"('Guest', 'ss-sid-2', '{}', '5.6.7.8', now(), 'Active')"
+		)
+		plan = scrub.build_plan(rules(reset_passwords=False, clear_sessions=True))
+		self.assertGreaterEqual(next(a for a in plan if a.kind == "clear_sessions").count, 2)
+		scrub.apply_plan(plan, "salt", "unused")
+		self.assertEqual(frappe.db.sql("select count(*) from tabSessions")[0][0], 0)
+
+	def test_apply_never_clears_the_cache_before_the_commit(self):
+		from unittest import mock
+
+		with mock.patch("frappe.clear_cache") as clear:
+			scrub.apply_plan(scrub.build_plan(rules(reset_passwords=False, clear_sessions=True)), "s", "x")
+		clear.assert_not_called()

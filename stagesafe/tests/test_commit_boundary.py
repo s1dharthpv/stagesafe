@@ -38,12 +38,12 @@ class TestCommitBoundary(unittest.TestCase):
 	def test_success_order_apply_commit_password_finalize(self):
 		order, patches = make_mocks()
 		out, _ = self._run(patches)
-		names = [
-			c[0]
-			for c in order.mock_calls
-			if c[0] in ("apply_iso", "apply_scrub", "frappe.db.commit", "finalize")
-		]
-		self.assertEqual(names, ["apply_iso", "apply_scrub", "frappe.db.commit", "finalize"])
+		wanted = ("apply_iso", "apply_scrub", "frappe.db.commit", "finalize", "frappe.clear_cache")
+		names = [c[0] for c in order.mock_calls if c[0] in wanted]
+		# the cache is cleared only AFTER the commit, never before
+		self.assertEqual(
+			names, ["apply_iso", "apply_scrub", "frappe.db.commit", "finalize", "frappe.clear_cache"]
+		)
 		self.assertTrue(any("Pw!12345678" in line for line in out))
 
 	def test_failure_before_commit_rolls_back_and_never_commits(self):

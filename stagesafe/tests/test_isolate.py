@@ -221,3 +221,10 @@ class TestIsolate(IntegrationTestCase):
 		self.assertTrue(warn)
 		self.assertIn("mail_password", warn[0].note)
 		self.assertNotIn("hunter2-do-not-print", warn[0].note)
+
+	def test_apply_never_clears_the_cache_before_the_commit(self):
+		from unittest import mock
+
+		with mock.patch("frappe.clear_cache") as clear:
+			isolate.apply_plan(isolate.build_plan(rules(clear_rows=["Email Queue"])))
+		clear.assert_not_called()

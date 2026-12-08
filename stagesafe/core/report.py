@@ -16,6 +16,7 @@ LABELS = {
 	"wipe_auth": "wipe",
 	"wipe_2fa": "wipe",
 	"mute_emails": "mute",
+	"clear_sessions": "clear",
 	"skip": "skip",
 	"warn": "warn",
 }
@@ -28,6 +29,8 @@ def _target(a):
 		return f"{a.doctype} (all rows)"
 	if a.kind == "pause_scheduler":
 		return "scheduler"
+	if a.kind == "clear_sessions":
+		return "Sessions (every logged-in session)"
 	if a.kind in ("wipe_auth", "wipe_2fa"):
 		return f"{a.doctype}.{a.field}"
 	if a.kind == "mute_emails":

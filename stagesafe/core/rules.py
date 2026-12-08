@@ -22,7 +22,7 @@ _ISOLATE_KEYS = {
 	"deep_clear_rows",
 	"secrets",
 }
-_SCRUB_KEYS = {"reset_passwords", "mask"}
+_SCRUB_KEYS = {"reset_passwords", "clear_sessions", "mask"}
 
 
 class RulesError(Exception):
@@ -73,8 +73,9 @@ def _merge(base, child, raw):
 		if key in iso_raw:
 			out["isolate"][key] = child["isolate"][key]
 	out["scrub"]["mask"] += child["scrub"]["mask"]
-	if "reset_passwords" in scrub_raw:
-		out["scrub"]["reset_passwords"] = child["scrub"]["reset_passwords"]
+	for key in ("reset_passwords", "clear_sessions"):
+		if key in scrub_raw:
+			out["scrub"][key] = child["scrub"][key]
 	return out
 
 
@@ -178,6 +179,7 @@ def _scrub(scrub):
 	_no_unknown(scrub, _SCRUB_KEYS, "scrub")
 	return {
 		"reset_passwords": _bool(scrub.get("reset_passwords", True), "scrub.reset_passwords"),
+		"clear_sessions": _bool(scrub.get("clear_sessions", True), "scrub.clear_sessions"),
 		"mask": [_mask(r) for r in _list(scrub, "mask")],
 	}
 

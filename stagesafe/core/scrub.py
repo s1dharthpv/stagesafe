@@ -63,6 +63,11 @@ def build_plan(rules):
 					)
 				)
 
+	if scrub["clear_sessions"]:
+		# Restored prod sessions would stay valid after the password reset until they expire.
+		count = frappe.db.sql("select count(*) from tabSessions")[0][0]
+		plan.append(Action("clear_sessions", "Sessions", "all sessions", count=int(count)))
+
 	if scrub["reset_passwords"]:
 		users = frappe.db.count("User", {"name": ["!=", "Guest"]})
 		plan.append(Action("reset_passwords", "User", "password", count=users))
@@ -87,9 +92,10 @@ def apply_plan(plan, salt, password):
 				frappe.qb.update(t).set(Field(a.field, table=t), new).where(
 					Field("name", table=t) == row["name"]
 				).run()
+		elif a.kind == "clear_sessions":
+			frappe.db.delete("Sessions")
 		elif a.kind == "reset_passwords":
 			from frappe.utils.password import update_password
 
 			for user in frappe.get_all("User", filters={"name": ["!=", "Guest"]}, pluck="name"):
 				update_password(user, password)
-	frappe.clear_cache()

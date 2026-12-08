@@ -87,6 +87,7 @@ isolate:
     - {doctype: Mpesa Settings, fields: [consumer_secret, online_passkey]}
 scrub:
   reset_passwords: true   # every user including Administrator, except Guest
+  clear_sessions: true    # restored prod sessions would otherwise outlive the password reset
   mask:
     # Primary keys are not changed: User.name is the email, so User.email is not masked (see DESIGN.md).
     - doctype: User
