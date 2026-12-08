@@ -22,13 +22,27 @@ isolate:
     - Token Cache
     - OAuth Bearer Token
     - OAuth Authorization Code
+  # Only cleared with --deep: history tables that hold real names, emails and old values.
+  # Destructive, so opt in. DocTypes missing on a site are skipped.
+  deep_clear_rows:
+    - Communication
+    - Comment
+    - Version
+    - Activity Log
+    - Error Log
+    - Email Flag Queue
+    - Unhandled Email
+    - Integration Request
+    - Webhook Request Log
+    - Notification Log
+    - Route History
   secrets:
     # Frappe core
     - {doctype: Email Account, fields: [password, api_key, api_secret]}
     - {doctype: Connected App, fields: [client_secret]}
     - {doctype: OAuth Client, fields: [client_secret]}
     - {doctype: Social Login Key, fields: [client_secret]}
-    - {doctype: Google Settings, fields: [client_secret, api_key]}
+    - {doctype: Google Settings, fields: [client_id, client_secret, api_key]}
     - {doctype: Google Calendar, fields: [refresh_token, authorization_code]}
     - {doctype: Google Contacts, fields: [refresh_token, authorization_code]}
     - {doctype: Google Drive, fields: [refresh_token]}

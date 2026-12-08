@@ -1,5 +1,6 @@
 """Load and validate a rules profile. Typos in a rules file must fail loudly, never be ignored."""
 
+import copy
 import re
 from pathlib import Path
 
@@ -11,7 +12,7 @@ RULES_DIR = Path(__file__).resolve().parent.parent / "rules"
 _PROFILE_RE = re.compile(r"^[a-z0-9_]+$")
 _FIELD_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
 _TOP_KEYS = {"profile", "isolate", "scrub"}
-_ISOLATE_KEYS = {"pause_scheduler", "set_values", "clear_rows", "secrets"}
+_ISOLATE_KEYS = {"pause_scheduler", "set_values", "clear_rows", "deep_clear_rows", "secrets"}
 _SCRUB_KEYS = {"reset_passwords", "mask"}
 
 
@@ -51,10 +52,21 @@ def validate_rules(data):
 			"pause_scheduler": _bool(isolate.get("pause_scheduler", True), "isolate.pause_scheduler"),
 			"set_values": [_set_value(r) for r in _list(isolate, "set_values")],
 			"clear_rows": [_doctype(r, "isolate.clear_rows") for r in _list(isolate, "clear_rows")],
+			"deep_clear_rows": [
+				_doctype(r, "isolate.deep_clear_rows") for r in _list(isolate, "deep_clear_rows")
+			],
 			"secrets": [_secret(r) for r in _list(isolate, "secrets")],
 		},
 		"scrub": _scrub(data.get("scrub") or {}),
 	}
+	return out
+
+
+def apply_deep(rules):
+	"""Return a copy of the rules with deep_clear_rows added to clear_rows (no duplicates)."""
+	out = copy.deepcopy(rules)
+	iso = out["isolate"]
+	iso["clear_rows"] = iso["clear_rows"] + [d for d in iso["deep_clear_rows"] if d not in iso["clear_rows"]]
 	return out
 
 

@@ -56,6 +56,7 @@ def write_json(plan, dry_run, profile):
 		"actions": [a.__dict__ for a in plan],
 	}
 	path = frappe.get_site_path("private", f"stagesafe-report-{datetime.now():%Y%m%d-%H%M%S}.json")
-	with open(path, "w") as f:
+	# Path is the site private folder plus a timestamp: no user input, so no traversal.
+	with open(path, "w") as f:  # nosemgrep
 		json.dump(data, f, indent=1, default=str)
 	return path

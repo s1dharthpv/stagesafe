@@ -116,3 +116,25 @@ class TestIsolate(IntegrationTestCase):
 		self.assertEqual(plan[0].count, 1)
 		isolate.apply_plan(plan)
 		self.assertEqual(int(frappe.db.get_single_value("System Settings", "enable_scheduler")), 0)
+
+	def test_deep_rules_clear_history_tables(self):
+		from stagesafe.core.rules import apply_deep, load_rules
+
+		frappe.get_doc(
+			{
+				"doctype": "Comment",
+				"comment_type": "Comment",
+				"reference_doctype": "User",
+				"reference_name": "Administrator",
+				"content": "real customer said this",
+			}
+		).insert(ignore_permissions=True)
+		self.assertGreaterEqual(frappe.db.count("Comment"), 1)
+
+		shallow = isolate.build_plan(load_rules("default"))
+		self.assertFalse([a for a in shallow if a.kind == "delete_rows" and a.doctype == "Comment"])
+
+		deep = isolate.build_plan(apply_deep(load_rules("default")))
+		self.assertTrue([a for a in deep if a.kind == "delete_rows" and a.doctype == "Comment"])
+		isolate.apply_plan(deep)
+		self.assertEqual(frappe.db.count("Comment"), 0)

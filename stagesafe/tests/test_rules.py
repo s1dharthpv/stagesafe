@@ -54,3 +54,19 @@ class TestRules(unittest.TestCase):
 
 	def test_default_scrub_resets_passwords(self):
 		self.assertTrue(load_rules("default")["scrub"]["reset_passwords"])
+
+	def test_deep_clear_rows_default_and_merge(self):
+		from stagesafe.core.rules import apply_deep
+
+		rules = load_rules("default")
+		self.assertIn("Communication", rules["isolate"]["deep_clear_rows"])
+		self.assertNotIn("Communication", rules["isolate"]["clear_rows"])  # not cleared without --deep
+		deep = apply_deep(rules)
+		self.assertIn("Communication", deep["isolate"]["clear_rows"])
+		self.assertIn("Email Queue", deep["isolate"]["clear_rows"])
+		self.assertEqual(len(deep["isolate"]["clear_rows"]), len(set(deep["isolate"]["clear_rows"])))
+		self.assertNotIn("Communication", rules["isolate"]["clear_rows"])  # original not mutated
+
+	def test_google_client_id_is_wiped_by_default(self):
+		secrets = {s["doctype"]: s["fields"] for s in load_rules("default")["isolate"]["secrets"]}
+		self.assertIn("client_id", secrets["Google Settings"])
