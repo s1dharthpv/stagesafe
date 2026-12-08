@@ -1,0 +1,129 @@
+"""CLI-level tests. frappe and the runner are mocked, so no database is touched.
+
+The bench context is an attribute-only object (CliCtxObj in v16): it has no .get(). The tests use
+the same shape on purpose; a dict-like fake once hid a crash that only the real CLI showed.
+"""
+
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+from click.testing import CliRunner
+
+from stagesafe import commands as cmd
+
+
+def ctx(sites):
+	return SimpleNamespace(sites=list(sites), force=False, profile=False, verbose=False)
+
+
+def invoke(args, sites=("stg.local",), site_config=None, merged=None):
+	"""Run `sanitize` with a fake bench context. Returns (result, mocks)."""
+	fake = mock.MagicMock()
+	fake.get_file_json.return_value = site_config if site_config is not None else {}
+	fake.get_site_config.return_value = merged if merged is not None else (site_config or {})
+	fake.get_site_path.return_value = "/x/site_config.json"
+	with (
+		mock.patch.object(cmd, "frappe", fake),
+		mock.patch.object(cmd.runner, "run") as run,
+		mock.patch.object(cmd, "load_rules", wraps=cmd.load_rules) as load,
+	):
+		result = CliRunner().invoke(cmd.sanitize, args, obj=ctx(sites))
+	return result, fake, run, load
+
+
+class TestSanitizeCli(unittest.TestCase):
+	def test_more_than_one_site_is_refused_before_anything_starts(self):
+		result, fake, run, _ = invoke(["--yes-site", "a.local"], sites=("a.local", "b.local"))
+		self.assertNotEqual(result.exit_code, 0)
+		self.assertIn("exactly one site", result.output)
+		fake.init.assert_not_called()
+		fake.connect.assert_not_called()
+		run.assert_not_called()
+
+	def test_no_site_is_refused(self):
+		result, fake, _, _ = invoke([], sites=())
+		self.assertNotEqual(result.exit_code, 0)
+		fake.init.assert_not_called()
+
+	def test_guard_failure_never_connects_or_runs(self):
+		result, fake, run, _ = invoke(["--yes-site", "wrong.local"])
+		self.assertNotEqual(result.exit_code, 0)
+		self.assertIn("not marked as staging", result.output)
+		fake.connect.assert_not_called()
+		run.assert_not_called()
+
+	def test_blocked_site_refuses_even_with_right_name_and_allow_flag(self):
+		cfg = {"stagesafe_block": True, "stagesafe_allow": True}
+		result, _, run, _ = invoke(["--yes-site", "stg.local"], site_config=cfg)
+		self.assertNotEqual(result.exit_code, 0)
+		self.assertIn("blocked", result.output)
+		run.assert_not_called()
+
+	def test_allow_flag_only_in_common_config_does_not_skip_confirmation(self):
+		result, _, run, _ = invoke(
+			["--yes-site", "other.local"], site_config={}, merged={"stagesafe_allow": True}
+		)
+		self.assertNotEqual(result.exit_code, 0)
+		self.assertIn("common_site_config.json", result.output)
+		run.assert_not_called()
+
+	def test_right_name_runs_and_prints_the_target_site(self):
+		result, _, run, _ = invoke(["--yes-site", "stg.local"])
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertIn("Target site: stg.local", result.output)
+		run.assert_called_once()
+		self.assertFalse(run.call_args.kwargs["dry_run"])
+
+	def test_dry_run_needs_no_confirmation_and_passes_dry_run(self):
+		result, _, run, _ = invoke(["--dry-run"])
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertTrue(run.call_args.kwargs["dry_run"])
+
+	def test_dry_run_still_refuses_a_blocked_site(self):
+		result, _, run, _ = invoke(["--dry-run"], site_config={"stagesafe_block": True})
+		self.assertNotEqual(result.exit_code, 0)
+		run.assert_not_called()
+
+	def test_deep_adds_history_tables_to_the_rules_given_to_the_runner(self):
+		_, _, run, _ = invoke(["--yes-site", "stg.local", "--deep"])
+		self.assertIn("Communication", run.call_args.args[0]["isolate"]["clear_rows"])
+		_, _, run2, _ = invoke(["--yes-site", "stg.local"])
+		self.assertNotIn("Communication", run2.call_args.args[0]["isolate"]["clear_rows"])
+
+	def test_strict_user_password_and_seed_are_passed_through(self):
+		_, _, run, _ = invoke(
+			["--yes-site", "stg.local", "--strict", "--user-password", "Pw!123456789", "--seed", "abc"]
+		)
+		kw = run.call_args.kwargs
+		self.assertTrue(kw["strict"])
+		self.assertEqual(kw["user_password"], "Pw!123456789")
+		self.assertEqual(kw["seed"], "abc")
+
+	def test_pre_and_post_commit_errors_are_reported_differently(self):
+		fake = mock.MagicMock()
+		fake.get_file_json.return_value = {}
+		fake.get_site_config.return_value = {}
+		for exc, expect in (
+			(cmd.runner.PreCommitError("boom"), "rolled back, nothing was changed"),
+			(cmd.runner.PostCommitError("disk full"), "ARE committed"),
+		):
+			with (
+				mock.patch.object(cmd, "frappe", fake),
+				mock.patch.object(cmd.runner, "run", side_effect=exc),
+			):
+				result = CliRunner().invoke(cmd.sanitize, ["--yes-site", "stg.local"], obj=ctx(["stg.local"]))
+			self.assertNotEqual(result.exit_code, 0)
+			self.assertIn(expect, result.output)
+
+
+class TestProtectCli(unittest.TestCase):
+	def test_protect_sets_the_block_flag(self):
+		fake = mock.MagicMock()
+		with (
+			mock.patch.object(cmd, "frappe", fake),
+			mock.patch("frappe.installer.update_site_config") as update,
+		):
+			result = CliRunner().invoke(cmd.protect, [], obj=ctx(["prod.local"]))
+		self.assertEqual(result.exit_code, 0, result.output)
+		update.assert_called_once_with("stagesafe_block", 1)

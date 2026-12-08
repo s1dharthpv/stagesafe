@@ -43,14 +43,29 @@ RESIDUAL = """Still NOT covered in this version (review before sharing this site
 @pass_context
 def sanitize(context, dry_run, yes_site, profile, rules_file, strict, user_password, seed, deep):
 	"""Make a restored copy of production safe to use as staging."""
+	sites = getattr(context, "sites", None) or []
+	if len(sites) != 1:
+		raise click.ClickException(
+			f"sanitize works on exactly one site, got {len(sites)}. Use --site <name>, not --site all."
+		)
 	site = get_site(context)
 	frappe.init(site)
+	click.echo(f"Target site: {site}")
 	try:
-		check_guard(site, frappe.get_site_config(), confirm=yes_site, prompt=click.prompt)
+		own_conf = frappe.get_file_json(frappe.get_site_path("site_config.json"))
+		check_guard(
+			site,
+			frappe.get_site_config(),
+			confirm=yes_site,
+			prompt=click.prompt,
+			own_conf=own_conf,
+			read_only=dry_run,
+		)
 		rules = load_rules(profile, path=rules_file)
 		if deep:
 			rules = apply_deep(rules)
 	except (GuardError, RulesError) as e:
+		frappe.destroy()
 		raise click.ClickException(str(e))
 
 	frappe.connect()
@@ -78,4 +93,19 @@ def sanitize(context, dry_run, yes_site, profile, rules_file, strict, user_passw
 		frappe.destroy()
 
 
-commands = [sanitize]
+@click.command("sanitize-protect")
+@pass_context
+def protect(context):
+	"""Mark a site as production, so `sanitize` can never run on it."""
+	from frappe.installer import update_site_config
+
+	site = get_site(context)
+	frappe.init(site)
+	try:
+		update_site_config("stagesafe_block", 1)
+		click.echo(f"{site} is now protected: sanitize will refuse to run on it.")
+	finally:
+		frappe.destroy()
+
+
+commands = [sanitize, protect]
