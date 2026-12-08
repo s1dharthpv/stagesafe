@@ -157,6 +157,31 @@ class TestSanitizeCli(unittest.TestCase):
 		self.assertIn("set-config pause_scheduler 1", result.output)
 		self.assertIn("set-config mute_emails 1", result.output)
 
+	def test_deep_with_no_history_list_is_an_error_not_a_silent_no_op(self):
+		from stagesafe.core.rules import validate_rules
+
+		empty = validate_rules({"isolate": {}})  # a standalone file: no deep_clear_rows
+		fake = mock.MagicMock()
+		fake.get_file_json.return_value = {}
+		fake.get_site_config.return_value = {}
+		with (
+			mock.patch.object(cmd, "frappe", fake),
+			mock.patch.object(cmd, "load_rules", return_value=empty),
+			mock.patch.object(cmd.runner, "run") as run,
+		):
+			result = CliRunner().invoke(
+				cmd.sanitize, ["--yes-site", "stg.local", "--deep"], obj=ctx(["stg.local"])
+			)
+		self.assertNotEqual(result.exit_code, 0)
+		self.assertIn("--deep has nothing to clear", result.output)
+		run.assert_not_called()
+
+	def test_no_default_rules_flag_is_passed_to_the_loader(self):
+		_, _, _, load = invoke(["--yes-site", "stg.local", "--no-default-rules"])
+		self.assertTrue(load.call_args.kwargs["allow_standalone"])
+		_, _, _, load2 = invoke(["--yes-site", "stg.local"])
+		self.assertFalse(load2.call_args.kwargs["allow_standalone"])
+
 
 class TestProtectCli(unittest.TestCase):
 	def test_protect_sets_the_block_flag(self):

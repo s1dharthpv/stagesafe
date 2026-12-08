@@ -99,14 +99,14 @@ class TestRules(unittest.TestCase):
 class TestRulesFile(unittest.TestCase):
 	"""A user's own rules file, optionally `extends: default`."""
 
-	def _load(self, text):
+	def _load(self, text, **kw):
 		import tempfile
 		from pathlib import Path
 
 		with tempfile.TemporaryDirectory() as d:
 			path = Path(d) / "mine.yaml"
 			path.write_text(text)
-			return load_rules(path=path)
+			return load_rules(path=path, **kw)
 
 	def test_extends_default_keeps_every_default_protection_and_adds_custom_field(self):
 		default = load_rules("default")
@@ -131,7 +131,10 @@ class TestRulesFile(unittest.TestCase):
 		self.assertIn("My Log", rows)
 
 	def test_standalone_file_without_extends_is_validated_on_its_own(self):
-		mine = self._load("scrub:\n  mask:\n    - doctype: Customer\n      fields: {mobile_no: phone}\n")
+		mine = self._load(
+			"scrub:\n  mask:\n    - doctype: Customer\n      fields: {mobile_no: phone}\n",
+			allow_standalone=True,
+		)
 		self.assertEqual(len(mine["scrub"]["mask"]), 1)
 		self.assertEqual(mine["isolate"]["secrets"], [])
 
@@ -191,3 +194,28 @@ class TestRulesFile(unittest.TestCase):
 			p = Path(d) / "m.yaml"
 			p.write_text("extends: default\nscrub:\n  clear_search_index: false\n")
 			self.assertFalse(load_rules(path=p)["scrub"]["clear_search_index"])
+
+	def test_file_without_extends_is_refused_because_it_drops_every_protection(self):
+		with self.assertRaises(RulesError) as ctx:
+			self._load("scrub:\n  mask:\n    - doctype: Customer\n      fields: {mobile_no: phone}\n")
+		self.assertIn("extends: default", str(ctx.exception))
+		self.assertIn("--no-default-rules", str(ctx.exception))
+
+	def test_even_an_empty_file_is_refused_without_extends(self):
+		with self.assertRaises(RulesError):
+			self._load("profile: mine\n")
+
+	def test_your_rules_cannot_reenable_what_the_default_disabled(self):
+		with self.assertRaises(RulesError) as ctx:
+			self._load(
+				"extends: default\nisolate:\n  set_values:\n    - {doctype: Email Account, values: {enable_outgoing: 1}}\n"
+			)
+		self.assertIn("Email Account.enable_outgoing", str(ctx.exception))
+
+	def test_your_rules_may_repeat_the_same_value_or_add_new_targets(self):
+		mine = self._load(
+			"extends: default\nisolate:\n  set_values:\n"
+			"    - {doctype: Email Account, values: {enable_outgoing: 0}}\n"
+			"    - {doctype: My Integration, values: {enabled: 0}}\n"
+		)
+		self.assertTrue(any(r["doctype"] == "My Integration" for r in mine["isolate"]["set_values"]))

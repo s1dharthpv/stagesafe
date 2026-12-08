@@ -29,12 +29,17 @@ class RulesError(Exception):
 	pass
 
 
-def load_rules(profile="default", path=None, _allow_extends=True):
+def load_rules(profile="default", path=None, _allow_extends=True, allow_standalone=False):
 	"""Return validated rules for a shipped profile, or for an explicit file path.
 
 	A rules file may say `extends: <profile>` to ADD to a shipped profile (lists are appended,
 	so the base protections are never dropped). Booleans override only when set explicitly.
+
+	A file given by path that does NOT extend a shipped profile starts from nothing: no integration is
+	disabled, no secret wiped, nothing masked, yet the run would still print APPLIED. That is refused
+	unless `allow_standalone` is set (the --no-default-rules flag).
 	"""
+	user_file = path is not None
 	if path is None:
 		if not _PROFILE_RE.match(profile or ""):
 			raise RulesError(f"Invalid profile name: {profile!r}")
@@ -56,11 +61,31 @@ def load_rules(profile="default", path=None, _allow_extends=True):
 			raise RulesError(f"'extends' must be the name of a shipped profile, got {base_name!r}.")
 		base = load_rules(base_name, _allow_extends=False)
 		return _merge(base, validate_rules(raw), raw)
+	if user_file and not allow_standalone:
+		raise RulesError(
+			"Your rules file does not start with `extends: default`, so NONE of the shipped protections "
+			"would apply (no integration disabled, no secret wiped, nothing masked). Add `extends: default`, "
+			"or pass --no-default-rules if you really want only your own rules."
+		)
 	return validate_rules(data)
+
+
+def _refuse_to_undo_base_values(base, child):
+	"""Your rules may add to the base but must not flip a value it protects (such as re-enabling email)."""
+	protected = {(r["doctype"], f): v for r in base["isolate"]["set_values"] for f, v in r["values"].items()}
+	for rule in child["isolate"]["set_values"]:
+		for field, value in rule["values"].items():
+			key = (rule["doctype"], field)
+			if key in protected and protected[key] != value:
+				raise RulesError(
+					f"Your rules would undo a shipped protection: {key[0]}.{field} is set to "
+					f"{protected[key]!r} by the default profile and your file sets {value!r}."
+				)
 
 
 def _merge(base, child, raw):
 	"""Append the child's lists to the base. A boolean changes only if the child set it."""
+	_refuse_to_undo_base_values(base, child)
 	out = copy.deepcopy(base)
 	out["profile"] = child["profile"]
 	iso_raw = raw.get("isolate") or {}

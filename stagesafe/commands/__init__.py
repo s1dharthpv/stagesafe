@@ -37,6 +37,12 @@ def residual(deep):
 	help="Your own rules file. Start it with `extends: default` to add to the default rules.",
 )
 @click.option(
+	"--no-default-rules",
+	"no_default_rules",
+	is_flag=True,
+	help="Allow a --rules file that does not extend the default rules (none of the shipped protections apply).",
+)
+@click.option(
 	"--strict",
 	is_flag=True,
 	help="Fail before changing anything if a rule targets a DocType or field missing on this site.",
@@ -53,7 +59,9 @@ def residual(deep):
 	help="Also clear history tables (Communication, Comment, Version, logs). Destructive.",
 )
 @pass_context
-def sanitize(context, dry_run, yes_site, profile, rules_file, strict, user_password, seed, deep):
+def sanitize(
+	context, dry_run, yes_site, profile, rules_file, no_default_rules, strict, user_password, seed, deep
+):
 	"""Make a restored copy of production safe to use as staging."""
 	sites = getattr(context, "sites", None) or []
 	if len(sites) != 1:
@@ -73,8 +81,13 @@ def sanitize(context, dry_run, yes_site, profile, rules_file, strict, user_passw
 			own_conf=own_conf,
 			read_only=dry_run,
 		)
-		rules = load_rules(profile, path=rules_file)
+		rules = load_rules(profile, path=rules_file, allow_standalone=no_default_rules)
 		if deep:
+			if not rules["isolate"]["deep_clear_rows"]:
+				raise RulesError(
+					"--deep has nothing to clear: your rules have no isolate.deep_clear_rows. "
+					"Use `extends: default`, or list the history tables yourself."
+				)
 			rules = apply_deep(rules)
 	except (GuardError, RulesError) as e:
 		frappe.destroy()
