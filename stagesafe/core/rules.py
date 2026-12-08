@@ -12,7 +12,16 @@ RULES_DIR = Path(__file__).resolve().parent.parent / "rules"
 _PROFILE_RE = re.compile(r"^[a-z0-9_]+$")
 _FIELD_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
 _TOP_KEYS = {"profile", "isolate", "scrub"}
-_ISOLATE_KEYS = {"pause_scheduler", "set_values", "clear_rows", "deep_clear_rows", "secrets"}
+_ISOLATE_KEYS = {
+	"pause_scheduler",
+	"mute_emails",
+	"wipe_all_auth",
+	"wipe_two_factor",
+	"set_values",
+	"clear_rows",
+	"deep_clear_rows",
+	"secrets",
+}
 _SCRUB_KEYS = {"reset_passwords", "mask"}
 
 
@@ -50,6 +59,9 @@ def validate_rules(data):
 		"profile": str(data.get("profile", "custom")),
 		"isolate": {
 			"pause_scheduler": _bool(isolate.get("pause_scheduler", True), "isolate.pause_scheduler"),
+			"mute_emails": _bool(isolate.get("mute_emails", True), "isolate.mute_emails"),
+			"wipe_all_auth": _bool(isolate.get("wipe_all_auth", True), "isolate.wipe_all_auth"),
+			"wipe_two_factor": _bool(isolate.get("wipe_two_factor", True), "isolate.wipe_two_factor"),
 			"set_values": [_set_value(r) for r in _list(isolate, "set_values")],
 			"clear_rows": [_doctype(r, "isolate.clear_rows") for r in _list(isolate, "clear_rows")],
 			"deep_clear_rows": [

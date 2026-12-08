@@ -1,3 +1,5 @@
+import json
+
 import frappe
 from frappe.utils.password import get_decrypted_password, set_encrypted_password
 
@@ -9,9 +11,12 @@ except ImportError:  # Frappe v15
 from stagesafe.core import isolate
 from stagesafe.core.rules import validate_rules
 
+OFF = {"pause_scheduler": False, "mute_emails": False, "wipe_all_auth": False, "wipe_two_factor": False}
+
 
 def rules(**isolate_rules):
-	return validate_rules({"isolate": {"pause_scheduler": False, **isolate_rules}})
+	"""Rules with every global step off, so each test turns on only what it checks."""
+	return validate_rules({"isolate": {**OFF, **isolate_rules}})
 
 
 def make_notification(name, enabled=1):
@@ -94,7 +99,10 @@ class TestIsolate(IntegrationTestCase):
 			secrets=[{"doctype": "No Such DocType ZZ", "fields": ["secret"]}],
 		)
 		plan = isolate.build_plan(r)
-		self.assertTrue(plan and all(a.kind == "skip" for a in plan))
+		self.assertTrue(plan)
+		self.assertTrue(
+			all(a.kind in ("skip", "warn") for a in plan)
+		)  # warn = site_config keys, not a change
 		isolate.apply_plan(plan)  # must not raise
 
 	def test_second_run_changes_nothing(self):
@@ -111,7 +119,7 @@ class TestIsolate(IntegrationTestCase):
 
 	def test_pause_scheduler_action_sets_system_setting(self):
 		frappe.db.set_single_value("System Settings", "enable_scheduler", 1)
-		r = validate_rules({"isolate": {"pause_scheduler": True}})
+		r = rules(pause_scheduler=True)
 		plan = isolate.build_plan(r)
 		self.assertEqual(plan[0].count, 1)
 		isolate.apply_plan(plan)
@@ -155,3 +163,61 @@ class TestIsolate(IntegrationTestCase):
 		isolate.apply_plan(plan)  # must not raise
 		for email in names:
 			self.assertIsNone(frappe.db.get_value("User", email, "api_key"))
+
+	def test_wipe_all_auth_removes_unlisted_secrets_but_keeps_user_passwords(self):
+		frappe.db.sql(
+			"insert into __Auth (doctype, name, fieldname, password, encrypted) values "
+			"('Some Custom App', 'Some Custom App', 'api_key', 'x', 1), "
+			"('Some Custom App', 'Some Custom App', 'webhook_token', 'y', 1)"
+		)
+		user_pw_before = frappe.db.count("__Auth", {"doctype": "User", "fieldname": "password"})
+		self.assertGreaterEqual(user_pw_before, 1)
+
+		plan = isolate.build_plan(rules(wipe_all_auth=True))
+		wipe = next(a for a in plan if a.kind == "wipe_auth")
+		self.assertGreaterEqual(wipe.count, 2)
+		self.assertIn("Some Custom App.api_key", wipe.note)  # unknown pairs are named, not silent
+		isolate.apply_plan(plan)
+
+		self.assertEqual(frappe.db.count("__Auth", {"doctype": "Some Custom App"}), 0)
+		self.assertEqual(
+			frappe.db.count("__Auth", {"doctype": "User", "fieldname": "password"}), user_pw_before
+		)
+
+	def test_wipe_two_factor_seeds_only(self):
+		from frappe.twofactor import set_default as set_2fa_default
+
+		# seed it the way Frappe itself stores a user's 2FA secret (its own parent value)
+		set_2fa_default("ss-2fa@example.com_otpsecret", "encrypted-seed")
+		frappe.db.set_default("ss-keep", "stay")
+		plan = isolate.build_plan(rules(wipe_two_factor=True))
+		self.assertGreaterEqual(next(a for a in plan if a.kind == "wipe_2fa").count, 1)
+		isolate.apply_plan(plan)
+		self.assertEqual(frappe.db.count("DefaultValue", {"defkey": ["like", "%otpsecret"]}), 0)
+		self.assertEqual(frappe.db.count("DefaultValue", {"defkey": "ss-keep"}), 1)
+
+	def test_mute_emails_is_written_to_site_config_by_finalize(self):
+		path = frappe.get_site_path("site_config.json")
+		with open(path) as f:
+			original = f.read()
+		try:
+			plan = isolate.build_plan(rules(mute_emails=True))
+			self.assertEqual(next(a for a in plan if a.kind == "mute_emails").value, 1)
+			isolate.apply_plan(plan)  # transactional part must not touch site_config
+			with open(path) as f:
+				self.assertEqual(f.read(), original)
+			isolate.finalize(plan)
+			with open(path) as f:
+				self.assertEqual(json.load(f).get("mute_emails"), 1)
+		finally:
+			with open(path, "w") as f:
+				f.write(original)
+
+	def test_secret_looking_config_keys_are_warned_by_name_never_by_value(self):
+		from unittest import mock
+
+		with mock.patch.dict(frappe.conf, {"mail_password": "hunter2-do-not-print"}):
+			warn = [a for a in isolate.build_plan(rules()) if a.kind == "warn"]
+		self.assertTrue(warn)
+		self.assertIn("mail_password", warn[0].note)
+		self.assertNotIn("hunter2-do-not-print", warn[0].note)

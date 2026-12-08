@@ -70,3 +70,27 @@ class TestRules(unittest.TestCase):
 	def test_google_client_id_is_wiped_by_default(self):
 		secrets = {s["doctype"]: s["fields"] for s in load_rules("default")["isolate"]["secrets"]}
 		self.assertIn("client_id", secrets["Google Settings"])
+
+	def test_default_covers_the_secret_fields_found_by_the_source_scan(self):
+		covered = {
+			(r["doctype"], f) for r in load_rules("default")["isolate"]["secrets"] for f in r["fields"]
+		}
+		for pair in (
+			("Website Settings", "indexing_refresh_token_secret"),
+			("Webhook Header", "value"),
+			("SMS Settings", "sms_gateway_url"),
+			("SMS Parameter", "value"),
+			("Flow Provider", "api_key"),
+			("Flow Model", "api_key"),
+			("Flow Settings", "search_api_key"),
+			("Google Calendar", "next_sync_token"),
+			("Google Contacts", "next_sync_token"),
+			("User", "new_password"),
+		):
+			self.assertIn(pair, covered)
+
+	def test_global_isolation_steps_default_on(self):
+		iso = load_rules("default")["isolate"]
+		self.assertTrue(iso["wipe_all_auth"] and iso["wipe_two_factor"] and iso["mute_emails"])
+		set_values = {r["doctype"]: r["values"] for r in iso["set_values"]}
+		self.assertEqual(set_values["System Settings"], {"enable_two_factor_auth": 0})

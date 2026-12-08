@@ -5,11 +5,18 @@ on error. The one non-transactional piece (pausing the scheduler in site_config)
 which the caller runs after a successful commit.
 """
 
+import re
 from dataclasses import dataclass
 
 import frappe
 
 TEXT_TYPES = {"Data", "Small Text", "Text", "Long Text", "Code", "Password", "Link"}
+
+# Config keys that look like secrets. Only the NAMES are ever shown, never the values.
+_SECRET_KEY_RE = re.compile(
+	r"(password|passwd|secret|token|api_key|private_key|encryption_key|mail_login)", re.I
+)
+_EXPECTED_KEYS = {"db_password"}  # staging needs its own database password
 
 
 @dataclass
@@ -90,6 +97,20 @@ def build_plan(rules):
 					)
 				)
 
+	if iso["wipe_all_auth"]:
+		plan.append(_plan_wipe_auth(iso["secrets"]))
+
+	if iso["wipe_two_factor"]:
+		count = frappe.db.count("DefaultValue", {"defkey": ["like", "%otpsecret"]})
+		plan.append(Action("wipe_2fa", "DefaultValue", "<user>_otpsecret", count=count))
+
+	if iso["mute_emails"]:
+		plan.append(
+			Action(
+				"mute_emails", "site_config", "mute_emails", 1, count=int(not frappe.conf.get("mute_emails"))
+			)
+		)
+
 	if iso["pause_scheduler"]:
 		plan.append(
 			Action(
@@ -100,7 +121,42 @@ def build_plan(rules):
 				count=int(bool(frappe.db.get_single_value("System Settings", "enable_scheduler"))),
 			)
 		)
+	plan += _config_warnings()
 	return plan
+
+
+def _plan_wipe_auth(secret_rules):
+	"""Plan to delete every __Auth secret except user login passwords.
+
+	The explicit `secrets` list only knows apps I have looked at. Anything else (custom apps,
+	other Password fields) would otherwise survive and stay decryptable with a copied
+	encryption_key. Pairs that were NOT in the rules are named in the note.
+	"""
+	rows = frappe.db.sql(
+		"select doctype, fieldname, count(*) from __Auth "
+		"where not (doctype = 'User' and fieldname = 'password') group by doctype, fieldname"
+	)
+	listed = {(r["doctype"], f) for r in secret_rules for f in r["fields"]}
+	total = sum(int(n) for _, _, n in rows)
+	unlisted = [f"{dt}.{fn} ({n})" for dt, fn, n in rows if (dt, fn) not in listed]
+	note = ""
+	if unlisted:
+		shown = ", ".join(unlisted[:15]) + (f" and {len(unlisted) - 15} more" if len(unlisted) > 15 else "")
+		note = f"Not in the rules, wiped anyway: {shown}"
+	return Action("wipe_auth", "__Auth", "all except User.password", count=total, note=note)
+
+
+def _config_warnings():
+	"""Warn about secret-looking keys in site_config / common_site_config. Names only."""
+	names = sorted(k for k in frappe.conf if _SECRET_KEY_RE.search(k) and k not in _EXPECTED_KEYS)
+	if not names:
+		return []
+	note = (
+		"site_config has secret-looking keys: "
+		+ ", ".join(names)
+		+ ". If this file was copied from production, rotate them (values are never shown)."
+	)
+	return [Action("warn", "site_config", note=note)]
 
 
 def _count_nonempty(doctype, field, meta):
@@ -143,6 +199,12 @@ def apply_plan(plan):
 			frappe.db.delete("__Auth", {"doctype": a.doctype, "fieldname": a.field})
 			# the column only holds a mask; blank it so the UI shows the field as empty
 			_blank(a.doctype, a.field, frappe.get_meta(a.doctype), a.unique)
+		elif a.kind == "wipe_auth":
+			frappe.db.sql("delete from __Auth where not (doctype = 'User' and fieldname = 'password')")
+		elif a.kind == "wipe_2fa":
+			frappe.db.delete("DefaultValue", {"defkey": ["like", "%otpsecret"]})
+		elif a.kind in ("mute_emails", "warn"):
+			pass  # mute_emails is applied in finalize (site_config is not transactional)
 		elif a.kind == "pause_scheduler":
 			from frappe.utils.scheduler import disable_scheduler
 
@@ -154,7 +216,9 @@ def apply_plan(plan):
 
 def finalize(plan):
 	"""Non-transactional steps. Run only after the commit succeeded."""
-	if any(a.kind == "pause_scheduler" for a in plan):
-		from frappe.installer import update_site_config
+	from frappe.installer import update_site_config
 
+	if any(a.kind == "pause_scheduler" for a in plan):
 		update_site_config("pause_scheduler", 1)
+	if any(a.kind == "mute_emails" for a in plan):
+		update_site_config("mute_emails", 1)

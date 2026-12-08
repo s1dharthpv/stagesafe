@@ -5,6 +5,9 @@
 profile: default
 isolate:
   pause_scheduler: true
+  mute_emails: true        # site_config mute_emails = 1, a second lock on outbound email
+  wipe_all_auth: true      # delete EVERY __Auth secret except User passwords, listed or not
+  wipe_two_factor: true    # delete <user>_otpsecret seeds; 2FA is also switched off below
   set_values:
     - {doctype: Email Account, values: {enable_incoming: 0, enable_outgoing: 0}}
     - {doctype: Notification, values: {enabled: 0}}
@@ -17,6 +20,7 @@ isolate:
     - {doctype: Google Settings, values: {enable: 0}}
     - {doctype: LDAP Settings, values: {enabled: 0}}
     - {doctype: Push Notification Settings, values: {enable_push_notification_relay: 0}}
+    - {doctype: System Settings, values: {enable_two_factor_auth: 0}}
   clear_rows:
     - Email Queue
     - Token Cache
@@ -43,8 +47,8 @@ isolate:
     - {doctype: OAuth Client, fields: [client_secret]}
     - {doctype: Social Login Key, fields: [client_secret]}
     - {doctype: Google Settings, fields: [client_id, client_secret, api_key]}
-    - {doctype: Google Calendar, fields: [refresh_token, authorization_code]}
-    - {doctype: Google Contacts, fields: [refresh_token, authorization_code]}
+    - {doctype: Google Calendar, fields: [refresh_token, authorization_code, next_sync_token]}
+    - {doctype: Google Contacts, fields: [refresh_token, authorization_code, next_sync_token]}
     - {doctype: Google Drive, fields: [refresh_token]}
     - {doctype: Dropbox Settings, fields: [app_secret_key, dropbox_refresh_token, dropbox_access_token]}
     - {doctype: S3 Backup Settings, fields: [secret_access_key]}
@@ -53,8 +57,14 @@ isolate:
     - {doctype: Geolocation Settings, fields: [api_key]}
     - {doctype: Webhook, fields: [webhook_secret]}
     - {doctype: Slack Webhook URL, fields: [webhook_url]}
-    - {doctype: Website Settings, fields: [indexing_refresh_token]}
-    - {doctype: User, fields: [api_key, api_secret, reset_password_key]}
+    - {doctype: Website Settings, fields: [indexing_refresh_token, indexing_refresh_token_secret]}
+    - {doctype: User, fields: [api_key, api_secret, reset_password_key, new_password]}
+    - {doctype: Webhook Header, fields: [value]}        # often an Authorization header
+    - {doctype: SMS Settings, fields: [sms_gateway_url]} # often carries credentials in the URL
+    - {doctype: SMS Parameter, fields: [value]}
+    - {doctype: Flow Provider, fields: [api_key]}        # v16 only
+    - {doctype: Flow Model, fields: [api_key]}
+    - {doctype: Flow Settings, fields: [search_api_key]}
     # ERPNext
     - {doctype: Plaid Settings, fields: [plaid_client_id, plaid_secret]}
     - {doctype: Bank, fields: [plaid_access_token]}

@@ -13,7 +13,11 @@ LABELS = {
 	"pause_scheduler": "pause",
 	"mask": "mask",
 	"reset_passwords": "reset",
+	"wipe_auth": "wipe",
+	"wipe_2fa": "wipe",
+	"mute_emails": "mute",
 	"skip": "skip",
+	"warn": "warn",
 }
 
 
@@ -24,6 +28,10 @@ def _target(a):
 		return f"{a.doctype} (all rows)"
 	if a.kind == "pause_scheduler":
 		return "scheduler"
+	if a.kind in ("wipe_auth", "wipe_2fa"):
+		return f"{a.doctype}.{a.field}"
+	if a.kind == "mute_emails":
+		return "outbound email (site_config mute_emails = 1)"
 	if a.kind == "mask":
 		return f"{a.doctype}.{a.field} -> {a.value}"
 	if a.kind == "reset_passwords":
@@ -34,13 +42,19 @@ def _target(a):
 def format_plan(plan, dry_run):
 	lines = []
 	for a in plan:
-		if a.kind == "skip":
+		if a.kind in ("skip", "warn"):
 			continue
 		lines.append(f"  [{LABELS[a.kind]:<5}] {_target(a)}  ({a.count} affected)")
+		if a.note:
+			lines.append(f"          {a.note}")
 	skipped = [a for a in plan if a.kind == "skip"]
-	changed = sum(a.count for a in plan if a.kind != "skip")
+	warnings = [a for a in plan if a.kind == "warn"]
+	changed = sum(a.count for a in plan if a.kind not in ("skip", "warn"))
 	head = "PLAN (dry run, nothing changed)" if dry_run else "APPLIED"
 	out = [head, *lines, f"Total rows/values affected: {changed}"]
+	if warnings:
+		out.append("Warnings:")
+		out += [f"  ! {a.note}" for a in warnings]
 	if skipped:
 		out.append(f"Skipped {len(skipped)} item(s) not present on this site (version or app differences):")
 		out += [f"  - {a.doctype}{'.' + a.field if a.field else ''}: {a.note}" for a in skipped]
