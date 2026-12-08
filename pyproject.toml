@@ -1,7 +1,7 @@
 [project]
 name = "stagesafe"
 authors = [
-    { name = "Sidharth PV", email = "noreply@example.com"}
+    { name = "Sidharth PV", email = "sidharth.thamban@gmail.com"}
 ]
 description = "Safely turn a cloned production site into a staging site"
 requires-python = ">=3.10"
