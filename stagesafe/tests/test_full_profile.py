@@ -153,3 +153,74 @@ class TestFullDefaultProfile(IntegrationTestCase):
 		rollback.assert_not_called()
 		self.assertTrue(any("dry run" in line for line in out))
 		self.assertTrue(users)
+
+	def test_apply_never_commits_and_never_runs_ddl(self):
+		"""An implicit commit (DDL, or an explicit commit inside apply) would break the all-or-nothing promise.
+
+		The framework test transaction would hide it, so watch for it explicitly.
+		"""
+		import re
+		from unittest import mock
+
+		seed(4)
+		real_sql = frappe.db.sql
+
+		def no_ddl(query, *args, **kwargs):
+			self.assertFalse(
+				re.match(r"\s*(create|alter|drop|truncate|rename)\b", str(query), re.I),
+				f"DDL runs an implicit commit: {query}",
+			)
+			return real_sql(query, *args, **kwargs)
+
+		with (
+			mock.patch("frappe.db.commit", side_effect=AssertionError("explicit commit inside apply")),
+			mock.patch.object(frappe.db, "sql", no_ddl),
+		):
+			apply_everything(apply_deep(load_rules("default")))
+
+	def test_the_real_runner_end_to_end_with_only_the_commit_replaced(self):
+		"""runner.run for real: real isolate, scrub, finalize (site_config), cache clear and report file.
+
+		Only frappe.db.commit is replaced, so the framework can still roll the data back.
+		"""
+		import json
+		import os
+		from unittest import mock
+
+		users, _, app = seed(5)
+		path = frappe.get_site_path("site_config.json")
+		with open(path) as f:
+			original = f.read()
+		patcher = mock.patch.dict(frappe.conf)  # finalize also updates the in-memory config
+		patcher.start()
+		self.addCleanup(patcher.stop)
+		out = []
+		report_path = None
+		try:
+			with mock.patch("frappe.db.commit") as commit:
+				runner.run(
+					apply_deep(load_rules("default")),
+					dry_run=False,
+					user_password=PASSWORD,
+					seed="runner-seed",
+					echo=out.append,
+				)
+			with open(path) as f:
+				written = json.load(f)
+			report_path = next(line.split(": ", 1)[1] for line in out if line.startswith("Report: "))
+		finally:
+			with open(path, "w") as f:
+				f.write(original)
+			if report_path and os.path.exists(report_path):
+				os.remove(report_path)
+
+		commit.assert_called_once()
+		self.assertTrue(out[0].startswith("Password for ALL users"), out[0])  # printed before anything else
+		self.assertIn(PASSWORD, out[0])
+		self.assertTrue(any(line.startswith("APPLIED") for line in out))
+		# the non-transactional half really reached site_config, and the transactional half the database
+		self.assertEqual(written.get("mute_emails"), 1)
+		self.assertEqual(written.get("pause_scheduler"), 1)
+		self.assertEqual(frappe.db.count("__Auth", {"doctype": app}), 0)
+		self.assertEqual(frappe.db.get_default("suspend_email_queue"), "1")
+		self.assertEqual(check_password(users[0], PASSWORD), users[0])

@@ -114,10 +114,19 @@ jobs:
           TYPE: server
 
       - name: CLI smoke test
-        # The real bench CLI, not mocks: it catches crashes that only the real command context shows.
+        # The real bench command against a real database, committed. Mocked tests once hid a crash that
+        # only the real CLI showed, and the post-commit steps (site_config, cache) only run for real here.
         working-directory: /home/runner/frappe-bench
         run: |
           bench --site test_site sanitize --dry-run
+          bench --site test_site sanitize --yes-site test_site --deep --user-password 'Ci-Test-Pass-1'
+          grep -q '"mute_emails": 1' sites/test_site/site_config.json
+          grep -q '"pause_scheduler": 1' sites/test_site/site_config.json
+          bench --site test_site execute frappe.utils.password.check_password --args "['Administrator', 'Ci-Test-Pass-1']"
+          if bench --site test_site execute frappe.utils.password.check_password --args "['Administrator', 'admin']"; then
+            echo "The old password must be rejected"
+            exit 1
+          fi
           bench --site test_site sanitize-protect
           if bench --site test_site sanitize --dry-run; then
             echo "A protected site must be refused"
