@@ -28,6 +28,32 @@ def residual(deep):
 	return "\n".join(lines)
 
 
+def _require_one_site(context, command):
+	sites = getattr(context, "sites", None) or []
+	if len(sites) != 1:
+		raise click.ClickException(
+			f"{command} works on exactly one site, got {len(sites)}. Use --site <name>, not --site all."
+		)
+
+
+def _read_own_site_config():
+	"""The site's OWN site_config.json. A missing, corrupt or non-object file stops the run.
+
+	An empty/null file counts as no settings (not as 'use the merged config'), so an allow flag that
+	only exists in common_site_config.json can never be picked up through a broken site file.
+	"""
+	path = frappe.get_site_path("site_config.json")
+	try:
+		data = frappe.get_file_json(path)
+	except (OSError, ValueError) as e:
+		raise GuardError(f"{path} is missing or not valid JSON ({e}). Refusing to run.")
+	if data is None:
+		return {}
+	if not isinstance(data, dict):
+		raise GuardError(f"{path} must contain a JSON object. Refusing to run.")
+	return data
+
+
 @click.command("sanitize")
 @click.option("--dry-run", is_flag=True, help="Show the plan and change nothing.")
 @click.option("--yes-site", default=None, help="Confirm by passing the exact site name (for CI).")
@@ -66,16 +92,12 @@ def sanitize(
 	context, dry_run, yes_site, profile, rules_file, no_default_rules, strict, user_password, seed, deep
 ):
 	"""Make a restored copy of production safe to use as staging."""
-	sites = getattr(context, "sites", None) or []
-	if len(sites) != 1:
-		raise click.ClickException(
-			f"sanitize works on exactly one site, got {len(sites)}. Use --site <name>, not --site all."
-		)
+	_require_one_site(context, "sanitize")
 	site = get_site(context)
 	frappe.init(site)
 	click.echo(f"Target site: {site}")
 	try:
-		own_conf = frappe.get_file_json(frappe.get_site_path("site_config.json"))
+		own_conf = _read_own_site_config()
 		check_guard(
 			site,
 			frappe.get_site_config(),
@@ -130,6 +152,7 @@ def protect(context):
 	"""Mark a site as production, so `sanitize` can never run on it."""
 	from frappe.installer import update_site_config
 
+	_require_one_site(context, "sanitize-protect")
 	site = get_site(context)
 	frappe.init(site)
 	try:

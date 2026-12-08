@@ -198,3 +198,54 @@ class TestProtectCli(unittest.TestCase):
 			result = CliRunner().invoke(cmd.protect, [], obj=ctx(["prod.local"]))
 		self.assertEqual(result.exit_code, 0, result.output)
 		update.assert_called_once_with("stagesafe_block", 1)
+
+
+class TestGuardEdgeCases(unittest.TestCase):
+	"""The site's own config can be missing, corrupt or null; none of that may weaken the guard."""
+
+	def _invoke(self, own, merged, args=("--yes-site", "wrong.local")):
+		fake = mock.MagicMock()
+		if isinstance(own, Exception):
+			fake.get_file_json.side_effect = own
+		else:
+			fake.get_file_json.return_value = own
+		fake.get_site_config.return_value = merged
+		with mock.patch.object(cmd, "frappe", fake), mock.patch.object(cmd.runner, "run") as run:
+			result = CliRunner().invoke(cmd.sanitize, list(args), obj=ctx(["stg.local"]))
+		return result, run
+
+	def test_null_site_config_does_not_fall_back_to_the_merged_allow_flag(self):
+		result, run = self._invoke(None, {"stagesafe_allow": True})
+		self.assertNotEqual(result.exit_code, 0)
+		self.assertIn("common_site_config.json", result.output)
+		run.assert_not_called()
+
+	def test_corrupt_site_config_stops_the_run_with_a_clear_message(self):
+		result, run = self._invoke(ValueError("Expecting value"), {}, args=("--yes-site", "stg.local"))
+		self.assertNotEqual(result.exit_code, 0)
+		self.assertIn("not valid JSON", result.output)
+		run.assert_not_called()
+
+	def test_missing_site_config_stops_the_run(self):
+		result, run = self._invoke(FileNotFoundError("no such file"), {}, args=("--yes-site", "stg.local"))
+		self.assertNotEqual(result.exit_code, 0)
+		self.assertIn("missing or not valid JSON", result.output)
+		run.assert_not_called()
+
+	def test_site_config_that_is_not_an_object_stops_the_run(self):
+		result, run = self._invoke(["a", "list"], {}, args=("--yes-site", "stg.local"))
+		self.assertNotEqual(result.exit_code, 0)
+		self.assertIn("JSON object", result.output)
+		run.assert_not_called()
+
+	def test_protect_refuses_more_than_one_site(self):
+		fake = mock.MagicMock()
+		with (
+			mock.patch.object(cmd, "frappe", fake),
+			mock.patch("frappe.installer.update_site_config") as update,
+		):
+			result = CliRunner().invoke(cmd.protect, [], obj=ctx(["a.local", "b.local"]))
+		self.assertNotEqual(result.exit_code, 0)
+		self.assertIn("exactly one site", result.output)
+		update.assert_not_called()
+		fake.init.assert_not_called()
