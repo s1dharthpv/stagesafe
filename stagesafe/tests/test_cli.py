@@ -136,6 +136,27 @@ class TestSanitizeCli(unittest.TestCase):
 			self.assertNotEqual(result.exit_code, 0)
 			self.assertIn(expect, result.output)
 
+	def test_residual_risk_text_depends_on_deep(self):
+		plain = cmd.residual(deep=False)
+		deep = cmd.residual(deep=True)
+		self.assertIn("use --deep to clear them", plain)
+		self.assertNotIn("use --deep", deep)
+		for text in (plain, deep):
+			self.assertIn("User.name is the real email", text)  # never dropped
+			self.assertIn("one password", text)
+
+	def test_post_commit_hint_gives_both_recovery_commands(self):
+		fake = mock.MagicMock()
+		fake.get_file_json.return_value = {}
+		fake.get_site_config.return_value = {}
+		with (
+			mock.patch.object(cmd, "frappe", fake),
+			mock.patch.object(cmd.runner, "run", side_effect=cmd.runner.PostCommitError("disk full")),
+		):
+			result = CliRunner().invoke(cmd.sanitize, ["--yes-site", "stg.local"], obj=ctx(["stg.local"]))
+		self.assertIn("set-config pause_scheduler 1", result.output)
+		self.assertIn("set-config mute_emails 1", result.output)
+
 
 class TestProtectCli(unittest.TestCase):
 	def test_protect_sets_the_block_flag(self):

@@ -6,11 +6,23 @@ from stagesafe.core import runner
 from stagesafe.core.guard import GuardError, check_guard
 from stagesafe.core.rules import RulesError, apply_deep, load_rules
 
-RESIDUAL = """Still NOT covered in this version (review before sharing this site):
-  - Primary keys: User.name is the real email and stays as is, so real emails remain in user links and owner/modified_by fields.
-  - Unless you passed --deep: Communication, Comment, Version, Activity Log, Error Log and similar history still hold real data (names, emails, old values).
-  - Files and attachments, free-text fields not in the rules, custom fields not in the rules, dates of birth, salary amounts.
-  - Names typed into documents (customer_name on invoices and so on)."""
+
+def residual(deep):
+	"""What a run did NOT cover. Plain, so nobody mistakes a finished run for a fully safe site."""
+	lines = [
+		"Still NOT covered in this version (review before sharing this site):",
+		"  - Primary keys: User.name is the real email and stays as is, so real emails remain in user links and owner/modified_by fields.",
+	]
+	if not deep:
+		lines.append(
+			"  - Communication, Comment, Version, Activity Log, Error Log and similar history still hold real data (use --deep to clear them)."
+		)
+	lines += [
+		"  - Files and attachments, free-text fields not in the rules, custom fields not in the rules, dates of birth, salary amounts.",
+		"  - Names typed into documents (customer_name on invoices and so on).",
+		"  - Every user shares one password, so do not expose this site to the internet.",
+	]
+	return "\n".join(lines)
 
 
 @click.command("sanitize")
@@ -80,14 +92,15 @@ def sanitize(context, dry_run, yes_site, profile, rules_file, strict, user_passw
 			profile=rules_file or profile,
 		)
 		if not dry_run:
-			click.echo(RESIDUAL)
+			click.echo(residual(deep))
 	except runner.PreCommitError as e:
 		raise click.ClickException(f"Failed before commit, rolled back, nothing was changed. ({e})")
 	except runner.PostCommitError as e:
 		raise click.ClickException(
 			"The database changes ARE committed, but a step after the commit failed: "
-			f"{e}\nThe scheduler pause and the report may be missing. "
-			f"Fix the cause (for example permissions on site_config.json) and run: bench --site {site} set-config pause_scheduler 1"
+			f"{e}\nThe scheduler pause, the email mute in site_config and the report may be missing. "
+			"Fix the cause (for example permissions on the site folder) and run: "
+			f"bench --site {site} set-config pause_scheduler 1 && bench --site {site} set-config mute_emails 1"
 		)
 	finally:
 		frappe.destroy()
