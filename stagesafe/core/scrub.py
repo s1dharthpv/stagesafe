@@ -1,1 +1,78 @@
-"""Stub: see docs/DESIGN.md. Not implemented in the scaffold."""
+"""Scrub step: reset passwords and mask personal data from rules.
+
+Same contract as isolate: plan() only reads, apply_plan() writes and never commits.
+Primary keys are not changed (for example User.name is the email), see docs/DESIGN.md.
+"""
+
+import frappe
+from pypika import Field
+
+from stagesafe.core.generators import mask_value
+from stagesafe.core.isolate import Action, _meta, _skip
+
+
+def _table(doctype):
+	return frappe.qb.DocType(doctype)
+
+
+def _read(doctype, field):
+	t = _table(doctype)
+	return frappe.qb.from_(t).select(Field("name", table=t), Field(field, table=t)).run(as_dict=True)
+
+
+# System records keep their identity; their names are not personal data.
+SYSTEM_USERS = ("Administrator", "Guest")
+
+
+def _nonempty(rows, field, doctype=None):
+	return [
+		r
+		for r in rows
+		if r.get(field) not in (None, "") and not (doctype == "User" and r["name"] in SYSTEM_USERS)
+	]
+
+
+def build_plan(rules):
+	scrub = rules["scrub"]
+	plan = []
+
+	for rule in scrub["mask"]:
+		dt = rule["doctype"]
+		meta = _meta(dt)
+		if meta is None:
+			plan.append(_skip(dt, "DocType not on this site"))
+			continue
+		if meta.issingle:
+			plan.append(_skip(dt, "Single DocTypes are not supported for masking"))
+			continue
+		for field, generator in rule["fields"].items():
+			df = meta.get_field(field)
+			if df is None:
+				plan.append(_skip(dt, "field not on this site", field))
+			elif df.fieldtype not in ("Data", "Phone", "Small Text", "Text", "Long Text", "Read Only"):
+				plan.append(_skip(dt, f"unsupported fieldtype {df.fieldtype}", field))
+			else:
+				plan.append(Action("mask", dt, field, generator, len(_nonempty(_read(dt, field), field, dt))))
+
+	if scrub["reset_passwords"]:
+		users = frappe.db.count("User", {"name": ["!=", "Guest"]})
+		plan.append(Action("reset_passwords", "User", "password", count=users))
+	return plan
+
+
+def apply_plan(plan, salt, password):
+	"""Execute the scrub plan. Does not commit."""
+	for a in plan:
+		if a.kind == "mask":
+			t = _table(a.doctype)
+			for row in _nonempty(_read(a.doctype, a.field), a.field, a.doctype):
+				new = mask_value(a.value, row[a.field], salt)
+				frappe.qb.update(t).set(Field(a.field, table=t), new).where(
+					Field("name", table=t) == row["name"]
+				).run()
+		elif a.kind == "reset_passwords":
+			from frappe.utils.password import update_password
+
+			for user in frappe.get_all("User", filters={"name": ["!=", "Guest"]}, pluck="name"):
+				update_password(user, password)
+	frappe.clear_cache()

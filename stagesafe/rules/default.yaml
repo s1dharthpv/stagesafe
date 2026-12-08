@@ -40,6 +40,7 @@ isolate:
     - {doctype: Webhook, fields: [webhook_secret]}
     - {doctype: Slack Webhook URL, fields: [webhook_url]}
     - {doctype: Website Settings, fields: [indexing_refresh_token]}
+    - {doctype: User, fields: [api_key, api_secret, reset_password_key]}
     # ERPNext
     - {doctype: Plaid Settings, fields: [plaid_client_id, plaid_secret]}
     - {doctype: Bank, fields: [plaid_access_token]}
@@ -60,4 +61,21 @@ isolate:
     - {doctype: Braintree Settings, fields: [private_key]}
     - {doctype: GoCardless Settings, fields: [access_token, webhooks_secret]}
     - {doctype: Mpesa Settings, fields: [consumer_secret, online_passkey]}
-scrub: []
+scrub:
+  reset_passwords: true   # every user including Administrator, except Guest
+  mask:
+    # Primary keys are not changed: User.name is the email, so User.email is not masked (see DESIGN.md).
+    - doctype: User
+      fields: {first_name: first_name, middle_name: blank, last_name: last_name, full_name: name, username: handle, phone: phone, mobile_no: phone, location: blank, bio: blank}
+    - doctype: Contact
+      fields: {first_name: first_name, middle_name: blank, last_name: last_name, full_name: name, email_id: email, phone: phone, mobile_no: phone}
+    - doctype: Contact Email
+      fields: {email_id: email}
+    - doctype: Contact Phone
+      fields: {phone: phone}
+    - doctype: Address
+      fields: {address_line1: address_line, address_line2: blank, pincode: digits, phone: phone, email_id: email}
+    - doctype: Employee
+      fields: {first_name: first_name, middle_name: blank, last_name: last_name, employee_name: name, cell_number: phone, emergency_phone_number: phone, prefered_email: email, company_email: email, personal_email: email, permanent_address: address_line, current_address: address_line, bank_ac_no: digits, iban: digits, passport_number: digits}
+    - doctype: Bank Account
+      fields: {account_name: name, iban: digits, bank_account_no: digits}

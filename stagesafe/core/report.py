@@ -11,6 +11,8 @@ LABELS = {
 	"blank_field": "blank",
 	"delete_password": "wipe",
 	"pause_scheduler": "pause",
+	"mask": "mask",
+	"reset_passwords": "reset",
 	"skip": "skip",
 }
 
@@ -22,6 +24,10 @@ def _target(a):
 		return f"{a.doctype} (all rows)"
 	if a.kind == "pause_scheduler":
 		return "scheduler"
+	if a.kind == "mask":
+		return f"{a.doctype}.{a.field} -> {a.value}"
+	if a.kind == "reset_passwords":
+		return "all user passwords (except Guest)"
 	return f"{a.doctype}.{a.field}" if a.field else a.doctype
 
 

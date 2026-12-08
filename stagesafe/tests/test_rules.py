@@ -42,3 +42,15 @@ class TestRules(unittest.TestCase):
 	def test_non_mapping_fails(self):
 		with self.assertRaises(RulesError):
 			validate_rules(["a"])
+
+	def test_unknown_generator_fails(self):
+		bad = {"scrub": {"mask": [{"doctype": "X", "fields": {"a": "no_such_generator"}}]}}
+		with self.assertRaises(RulesError):
+			validate_rules(bad)
+
+	def test_unknown_scrub_key_fails(self):
+		with self.assertRaises(RulesError):
+			validate_rules({"scrub": {"mask_": []}})
+
+	def test_default_scrub_resets_passwords(self):
+		self.assertTrue(load_rules("default")["scrub"]["reset_passwords"])

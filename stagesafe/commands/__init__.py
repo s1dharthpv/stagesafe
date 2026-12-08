@@ -1,24 +1,32 @@
+import secrets
+
 import click
 import frappe
 from frappe.commands import get_site, pass_context
 
-from stagesafe.core import isolate, report
+from stagesafe.core import isolate, report, scrub
 from stagesafe.core.guard import GuardError, check_guard
 from stagesafe.core.rules import RulesError, load_rules
 
-NOT_SAFE = (
-	"NOTE: the scrub step (passwords, personal data) is not built yet. "
-	"This site is isolated from outside systems but still holds real personal data. "
-	"Do NOT treat it as safe."
-)
+RESIDUAL = """Still NOT covered in this version (review before sharing this site):
+  - Primary keys: User.name is the real email and stays as is, so real emails remain in user links and owner/modified_by fields.
+  - Communication, Comment, Version, Activity Log, Error Log and similar history still hold real data (names, emails, old values).
+  - Files and attachments, free-text fields not in the rules, custom fields not in the rules, dates of birth, salary amounts.
+  - Names typed into documents (customer_name on invoices and so on)."""
 
 
 @click.command("sanitize")
 @click.option("--dry-run", is_flag=True, help="Show the plan and change nothing.")
 @click.option("--yes-site", default=None, help="Confirm by passing the exact site name (for CI).")
 @click.option("--profile", default="default", show_default=True, help="Rules profile to use.")
+@click.option(
+	"--user-password", default=None, help="Password to set for every user. Random if omitted (shown once)."
+)
+@click.option(
+	"--seed", default=None, help="Seed for fake values. Same seed gives the same output. Random if omitted."
+)
 @pass_context
-def sanitize(context, dry_run, yes_site, profile):
+def sanitize(context, dry_run, yes_site, profile, user_password, seed):
 	"""Make a restored copy of production safe to use as staging."""
 	site = get_site(context)
 	frappe.init(site)
@@ -30,16 +38,22 @@ def sanitize(context, dry_run, yes_site, profile):
 
 	frappe.connect()
 	try:
-		plan = isolate.build_plan(rules)
+		iso_plan = isolate.build_plan(rules)
+		scrub_plan = scrub.build_plan(rules)
+		plan = iso_plan + scrub_plan
 		if dry_run:
 			click.echo(report.format_plan(plan, dry_run=True))
 			return
-		isolate.apply_plan(plan)
+		password = user_password or secrets.token_urlsafe(9)
+		isolate.apply_plan(iso_plan)
+		scrub.apply_plan(scrub_plan, seed or secrets.token_hex(8), password)
 		frappe.db.commit()
-		isolate.finalize(plan)
+		isolate.finalize(iso_plan)
 		click.echo(report.format_plan(plan, dry_run=False))
 		click.echo("Report: " + report.write_json(plan, dry_run=False, profile=profile))
-		click.echo(NOT_SAFE)
+		if rules["scrub"]["reset_passwords"]:
+			click.echo(f"Password for ALL users (including Administrator), shown once, not saved: {password}")
+		click.echo(RESIDUAL)
 	except Exception as e:
 		frappe.db.rollback()
 		raise click.ClickException(f"Failed, rolled back. Nothing was changed. ({e})")

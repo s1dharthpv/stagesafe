@@ -5,11 +5,14 @@ from pathlib import Path
 
 import yaml
 
+from stagesafe.core.generators import NAMES as GENERATOR_NAMES
+
 RULES_DIR = Path(__file__).resolve().parent.parent / "rules"
 _PROFILE_RE = re.compile(r"^[a-z0-9_]+$")
 _FIELD_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
 _TOP_KEYS = {"profile", "isolate", "scrub"}
 _ISOLATE_KEYS = {"pause_scheduler", "set_values", "clear_rows", "secrets"}
+_SCRUB_KEYS = {"reset_passwords", "mask"}
 
 
 class RulesError(Exception):
@@ -50,7 +53,7 @@ def validate_rules(data):
 			"clear_rows": [_doctype(r, "isolate.clear_rows") for r in _list(isolate, "clear_rows")],
 			"secrets": [_secret(r) for r in _list(isolate, "secrets")],
 		},
-		"scrub": _list(data, "scrub"),
+		"scrub": _scrub(data.get("scrub") or {}),
 	}
 	return out
 
@@ -110,3 +113,30 @@ def _secret(rule):
 	if not isinstance(fields, list) or not fields:
 		raise RulesError(f"secrets for {doctype}: 'fields' must be a non-empty list.")
 	return {"doctype": doctype, "fields": [_field(f, f"secrets {doctype}") for f in fields]}
+
+
+def _scrub(scrub):
+	if not isinstance(scrub, dict):
+		raise RulesError("'scrub' must be a mapping.")
+	_no_unknown(scrub, _SCRUB_KEYS, "scrub")
+	return {
+		"reset_passwords": _bool(scrub.get("reset_passwords", True), "scrub.reset_passwords"),
+		"mask": [_mask(r) for r in _list(scrub, "mask")],
+	}
+
+
+def _mask(rule):
+	if not isinstance(rule, dict):
+		raise RulesError("Each mask entry must be a mapping.")
+	_no_unknown(rule, {"doctype", "fields"}, "mask entry")
+	doctype = _doctype(rule.get("doctype"), "mask")
+	fields = rule.get("fields")
+	if not isinstance(fields, dict) or not fields:
+		raise RulesError(f"mask for {doctype}: 'fields' must be a non-empty mapping of field to generator.")
+	for field, generator in fields.items():
+		_field(field, f"mask {doctype}")
+		if generator not in GENERATOR_NAMES:
+			raise RulesError(
+				f"mask {doctype}.{field}: unknown generator {generator!r}. Use one of {sorted(GENERATOR_NAMES)}."
+			)
+	return {"doctype": doctype, "fields": dict(fields)}
