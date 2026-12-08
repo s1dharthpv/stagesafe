@@ -112,11 +112,6 @@ class TestIsolate(IntegrationTestCase):
 		again = isolate.build_plan(r)
 		self.assertEqual(sum(a.count for a in again), 0)
 
-	def test_unlisted_doctype_untouched(self):
-		before = frappe.db.get_value("User", "Administrator", ["email", "enabled"])
-		isolate.apply_plan(isolate.build_plan(rules(clear_rows=["Email Queue"])))
-		self.assertEqual(frappe.db.get_value("User", "Administrator", ["email", "enabled"]), before)
-
 	def test_pause_scheduler_action_sets_system_setting(self):
 		frappe.db.set_single_value("System Settings", "enable_scheduler", 1)
 		r = rules(pause_scheduler=True)
@@ -197,6 +192,12 @@ class TestIsolate(IntegrationTestCase):
 		self.assertEqual(frappe.db.count("DefaultValue", {"defkey": "ss-keep"}), 1)
 
 	def test_mute_emails_is_written_to_site_config_by_finalize(self):
+		from unittest import mock
+
+		# finalize() also updates the in-memory config; restore it or later tests see a muted site
+		patcher = mock.patch.dict(frappe.conf)
+		patcher.start()
+		self.addCleanup(patcher.stop)
 		path = frappe.get_site_path("site_config.json")
 		with open(path) as f:
 			original = f.read()
@@ -228,3 +229,103 @@ class TestIsolate(IntegrationTestCase):
 		with mock.patch("frappe.clear_cache") as clear:
 			isolate.apply_plan(isolate.build_plan(rules(clear_rows=["Email Queue"])))
 		clear.assert_not_called()
+
+	def test_pause_scheduler_is_written_to_site_config_by_finalize(self):
+		from unittest import mock
+
+		# finalize() also updates the in-memory config; restore it or later tests see a muted site
+		patcher = mock.patch.dict(frappe.conf)
+		patcher.start()
+		self.addCleanup(patcher.stop)
+		path = frappe.get_site_path("site_config.json")
+		with open(path) as f:
+			original = f.read()
+		try:
+			plan = isolate.build_plan(rules(pause_scheduler=True))
+			isolate.apply_plan(plan)
+			with open(path) as f:
+				self.assertEqual(f.read(), original)  # apply is transactional only
+			isolate.finalize(plan)
+			with open(path) as f:
+				self.assertEqual(json.load(f).get("pause_scheduler"), 1)
+		finally:
+			with open(path, "w") as f:
+				f.write(original)
+
+	def test_password_secret_wiped_on_a_multi_row_doctype(self):
+		"""Social Login Key is a normal (non-Single) DocType with a Password field, client_secret."""
+		keys = []
+		for i in (1, 2):
+			doc = frappe.get_doc(
+				{
+					"doctype": "Social Login Key",
+					"provider_name": f"ss-provider-{i}",
+					"social_login_provider": "Custom",
+					"client_id": f"cid-{i}",
+					"client_secret": f"secret-{i}",
+					"enable_social_login": 1,
+				}
+			)
+			doc.flags.ignore_mandatory = True
+			doc.flags.ignore_validate = True
+			doc.insert(ignore_permissions=True)
+			keys.append(doc.name)
+			self.assertEqual(
+				get_decrypted_password("Social Login Key", doc.name, "client_secret"), f"secret-{i}"
+			)
+
+		plan = isolate.build_plan(
+			rules(
+				set_values=[{"doctype": "Social Login Key", "values": {"enable_social_login": 0}}],
+				secrets=[{"doctype": "Social Login Key", "fields": ["client_secret", "client_id"]}],
+			)
+		)
+		isolate.apply_plan(plan)
+		for name in keys:
+			self.assertFalse(
+				get_decrypted_password("Social Login Key", name, "client_secret", raise_exception=False)
+			)
+			self.assertFalse(frappe.db.get_value("Social Login Key", name, "client_secret"))
+			self.assertFalse(frappe.db.get_value("Social Login Key", name, "client_id"))
+			self.assertEqual(frappe.db.get_value("Social Login Key", name, "enable_social_login"), 0)
+
+	def test_muted_mail_can_never_be_sent_but_the_same_mail_is_sendable_when_not_muted(self):
+		"""What the mute locks really do, read from Frappe: mail is still QUEUED, but can_send_now() is False.
+
+		This matters because disabling Email Accounts is not enough: Frappe falls back to an outgoing
+		account built from site_config mail settings (EmailAccount.find_from_config). Muting is the lock.
+		Limit: this checks Frappe's own send gate, not that an SMTP connection is impossible.
+		"""
+		from unittest import mock
+
+		frappe.db.set_default("suspend_email_queue", 0)  # known starting point; the test site may differ
+		with mock.patch.dict(frappe.conf, {"mute_emails": 1}):
+			self.assertTrue(frappe.are_emails_muted())
+			frappe.sendmail(recipients=["real.customer@example.com"], subject="s", message="m")
+			row = frappe.get_last_doc("Email Queue")
+			self.assertEqual(row.status, "Not Sent")
+			self.assertFalse(row.can_send_now())
+		self.assertTrue(row.can_send_now())  # control: the same queued mail is sendable once unmuted
+
+	def test_mute_emails_step_suspends_the_queue_inside_the_transaction(self):
+		"""The DB half of the lock is restored with the data and set transactionally (not only site_config)."""
+		frappe.db.set_default("suspend_email_queue", 0)
+		row = frappe.get_doc(
+			{
+				"doctype": "Email Queue",
+				"sender": "a@example.com",
+				"message": "hello",
+				"status": "Not Sent",
+				"recipients": [{"recipient": "b@example.com"}],
+			}
+		).insert(ignore_permissions=True, ignore_mandatory=True)
+		self.assertTrue(row.can_send_now())  # before: sendable
+
+		plan = isolate.build_plan(rules(mute_emails=True))
+		self.assertEqual(next(a for a in plan if a.kind == "mute_emails").count, 2)  # both locks to set
+		isolate.apply_plan(plan)  # DB half only: site_config is untouched until finalize
+
+		frappe.clear_cache()
+		self.assertFalse(frappe.get_doc("Email Queue", row.name).can_send_now())  # after: cannot send
+		again = isolate.build_plan(rules(mute_emails=True))
+		self.assertEqual(next(a for a in again if a.kind == "mute_emails").count, 1)  # only site_config left

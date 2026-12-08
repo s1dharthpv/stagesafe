@@ -106,11 +106,9 @@ def build_plan(rules):
 		plan.append(Action("wipe_2fa", "DefaultValue", "<user>_otpsecret", count=count))
 
 	if iso["mute_emails"]:
-		plan.append(
-			Action(
-				"mute_emails", "site_config", "mute_emails", 1, count=int(not frappe.conf.get("mute_emails"))
-			)
-		)
+		# Two locks: the DB default (restored with the data, set in this transaction) and site_config.
+		locks_to_set = int(not _queue_suspended()) + int(not frappe.conf.get("mute_emails"))
+		plan.append(Action("mute_emails", "Email Queue", "suspend + mute_emails", 1, count=locks_to_set))
 
 	if iso["pause_scheduler"]:
 		plan.append(
@@ -124,6 +122,10 @@ def build_plan(rules):
 		)
 	plan += _config_warnings()
 	return plan
+
+
+def _queue_suspended():
+	return int(frappe.db.get_default("suspend_email_queue") or 0) == 1
 
 
 def _plan_wipe_auth(secret_rules):
@@ -204,8 +206,12 @@ def apply_plan(plan):
 			frappe.db.sql("delete from __Auth where not (doctype = 'User' and fieldname = 'password')")
 		elif a.kind == "wipe_2fa":
 			frappe.db.delete("DefaultValue", {"defkey": ["like", "%otpsecret"]})
-		elif a.kind in ("mute_emails", "warn"):
-			pass  # mute_emails is applied in finalize (site_config is not transactional)
+		elif a.kind == "mute_emails":
+			# Frappe will not send while this default is 1 (EmailQueue.can_send_now). The site_config
+			# half (mute_emails) is not transactional, so finalize() writes it after the commit.
+			frappe.db.set_default("suspend_email_queue", 1)
+		elif a.kind == "warn":
+			pass
 		elif a.kind == "pause_scheduler":
 			from frappe.utils.scheduler import disable_scheduler
 

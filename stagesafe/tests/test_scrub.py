@@ -38,8 +38,13 @@ class TestScrub(IntegrationTestCase):
 				{"doctype": "Contact Phone", "fields": {"phone": "phone"}},
 			],
 		)
+		expected = [
+			frappe.db.count("Contact", {"first_name": ["is", "set"]}),
+			frappe.db.count("Contact Email", {"email_id": ["is", "set"]}),
+			frappe.db.count("Contact Phone", {"phone": ["is", "set"]}),
+		]
 		plan = scrub.build_plan(r)
-		self.assertTrue(all(a.count >= 1 for a in plan))
+		self.assertEqual([a.count for a in plan], expected)  # exact: a partial plan would differ
 		scrub.apply_plan(plan, "salt", "unused")
 		row = frappe.db.get_value("Contact", c.name, ["first_name", "last_name"], as_dict=True)
 		self.assertNotEqual(row.first_name, "Alice")
@@ -95,13 +100,18 @@ class TestScrub(IntegrationTestCase):
 		self.assertTrue(plan and all(a.kind == "skip" for a in plan))
 		scrub.apply_plan(plan, "salt", "unused")  # must not raise
 
-	def test_second_run_is_stable_for_masked_values(self):
+	def test_rerunning_masks_again_without_leaking_the_original_and_keeps_the_masked_shape(self):
+		"""Masking is NOT idempotent: a second run hashes the already-masked value, so fake values change.
+
+		What must hold on every run: the original never comes back and the fake shape is kept.
+		"""
 		make_contact("Carol", "carol@realcompany.com")
 		r = rules(reset_passwords=False, mask=[{"doctype": "Contact Email", "fields": {"email_id": "email"}}])
 		scrub.apply_plan(scrub.build_plan(r), "salt", "unused")
-		# masking again does not leak the original and keeps the invalid-domain shape
 		scrub.apply_plan(scrub.build_plan(r), "salt", "unused")
 		self.assertFalse(frappe.db.exists("Contact Email", {"email_id": "carol@realcompany.com"}))
+		emails = frappe.db.get_all("Contact Email", pluck="email_id")
+		self.assertTrue(emails and all(e.endswith("@example.invalid") for e in emails))
 
 	def test_user_masking_skips_administrator_and_guest(self):
 		system = ["Administrator", "Guest"]

@@ -34,7 +34,7 @@ def _target(a):
 	if a.kind in ("wipe_auth", "wipe_2fa"):
 		return f"{a.doctype}.{a.field}"
 	if a.kind == "mute_emails":
-		return "outbound email (site_config mute_emails = 1)"
+		return "outbound email (queue suspended + site_config mute_emails = 1)"
 	if a.kind == "mask":
 		return f"{a.doctype}.{a.field} -> {a.value}"
 	if a.kind == "reset_passwords":
