@@ -12,6 +12,7 @@ def residual(deep):
 	lines = [
 		"Still NOT covered in this version (review before sharing this site):",
 		"  - Primary keys: User.name is the real email and stays as is, so real emails remain in user links and owner/modified_by fields.",
+		"  - Document names (Contact, Address, Customer, Supplier, Employee) can contain real names and are not renamed.",
 	]
 	if not deep:
 		lines.append(
@@ -20,6 +21,8 @@ def residual(deep):
 	lines += [
 		"  - Files and attachments, free-text fields not in the rules, custom fields not in the rules, dates of birth, salary amounts.",
 		"  - Names typed into documents (customer_name on invoices and so on).",
+		"  - Secrets in ordinary text fields of custom apps are removed only if your rules list them.",
+		"  - The restored backup is still on disk in the site's private/backups folder. Delete it.",
 		"  - Every user shares one password, so do not expose this site to the internet.",
 	]
 	return "\n".join(lines)

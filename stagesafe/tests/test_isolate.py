@@ -298,12 +298,13 @@ class TestIsolate(IntegrationTestCase):
 		self.addCleanup(patcher.stop)
 		frappe.db.set_default("suspend_email_queue", 0)
 
-	def test_muted_mail_can_never_be_sent_but_the_same_mail_is_sendable_when_not_muted(self):
+	def test_muted_mail_is_blocked_by_the_queue_gate_but_the_same_mail_is_sendable_when_not_muted(self):
 		"""What the mute locks really do, read from Frappe: mail is still QUEUED, but can_send_now() is False.
 
 		This matters because disabling Email Accounts is not enough: Frappe falls back to an outgoing
 		account built from site_config mail settings (EmailAccount.find_from_config). Muting is the lock.
-		Limit: this checks Frappe's own send gate, not that an SMTP connection is impossible.
+		Limits: this checks Frappe's own send gate (can_send_now), not that an SMTP connection is impossible,
+		and EmailQueue.send(force_send=True), the Send Now button, bypasses the gate by design.
 		"""
 		from unittest import mock
 

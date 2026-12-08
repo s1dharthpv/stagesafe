@@ -144,6 +144,9 @@ class TestSanitizeCli(unittest.TestCase):
 		for text in (plain, deep):
 			self.assertIn("User.name is the real email", text)  # never dropped
 			self.assertIn("one password", text)
+			self.assertIn("Document names", text)
+			self.assertIn("private/backups", text)
+			self.assertIn("ordinary text fields", text)
 
 	def test_post_commit_hint_gives_both_recovery_commands(self):
 		fake = mock.MagicMock()
