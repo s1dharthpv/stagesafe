@@ -112,3 +112,14 @@ jobs:
           bench --site test_site run-tests --app stagesafe
         env:
           TYPE: server
+
+      - name: CLI smoke test
+        # The real bench CLI, not mocks: it catches crashes that only the real command context shows.
+        working-directory: /home/runner/frappe-bench
+        run: |
+          bench --site test_site sanitize --dry-run
+          bench --site test_site sanitize-protect
+          if bench --site test_site sanitize --dry-run; then
+            echo "A protected site must be refused"
+            exit 1
+          fi
