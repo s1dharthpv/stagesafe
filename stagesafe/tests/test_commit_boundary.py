@@ -1,0 +1,102 @@
+import unittest
+from unittest import mock
+
+from stagesafe.core import runner
+from stagesafe.core.isolate import Action
+from stagesafe.core.rules import validate_rules
+
+RULES = validate_rules({"isolate": {"pause_scheduler": True}, "scrub": {"reset_passwords": True}})
+
+
+def make_mocks():
+	"""Patch everything the runner touches so the commit boundary can be tested without a database."""
+	order = mock.Mock()
+	patches = {
+		"frappe": mock.patch.object(runner, "frappe", order.frappe),
+		"build_iso": mock.patch.object(
+			runner.isolate, "build_plan", return_value=[Action("pause_scheduler")]
+		),
+		"build_scrub": mock.patch.object(runner.scrub, "build_plan", return_value=[]),
+		"apply_iso": mock.patch.object(runner.isolate, "apply_plan", order.apply_iso),
+		"apply_scrub": mock.patch.object(runner.scrub, "apply_plan", order.apply_scrub),
+		"finalize": mock.patch.object(runner.isolate, "finalize", order.finalize),
+		"write_json": mock.patch.object(runner.report, "write_json", return_value="/x/report.json"),
+	}
+	return order, patches
+
+
+class TestCommitBoundary(unittest.TestCase):
+	def _run(self, patches, **kw):
+		out = []
+		for p in patches.values():
+			p.start()
+		self.addCleanup(lambda: [p.stop() for p in patches.values()])
+		args = dict(dry_run=False, user_password="Pw!12345678", seed="s", echo=out.append)
+		args.update(kw)
+		return out, runner.run(RULES, **args)
+
+	def test_success_order_apply_commit_password_finalize(self):
+		order, patches = make_mocks()
+		out, _ = self._run(patches)
+		names = [
+			c[0]
+			for c in order.mock_calls
+			if c[0] in ("apply_iso", "apply_scrub", "frappe.db.commit", "finalize")
+		]
+		self.assertEqual(names, ["apply_iso", "apply_scrub", "frappe.db.commit", "finalize"])
+		self.assertTrue(any("Pw!12345678" in line for line in out))
+
+	def test_failure_before_commit_rolls_back_and_never_commits(self):
+		order, patches = make_mocks()
+		out = []
+		for p in patches.values():
+			p.start()
+			self.addCleanup(p.stop)
+		runner.scrub.apply_plan.side_effect = RuntimeError("boom")
+		with self.assertRaises(runner.PreCommitError):
+			runner.run(RULES, dry_run=False, user_password="Pw!12345678", seed="s", echo=out.append)
+		order.frappe.db.rollback.assert_called_once()
+		order.frappe.db.commit.assert_not_called()
+		order.finalize.assert_not_called()
+		self.assertFalse(any("Pw!12345678" in line for line in out))  # nothing changed, no password shown
+
+	def test_failure_after_commit_is_reported_as_committed_and_password_was_shown_first(self):
+		order, patches = make_mocks()
+		out = []
+		for p in patches.values():
+			p.start()
+			self.addCleanup(p.stop)
+		runner.isolate.finalize.side_effect = OSError("site_config.json is read-only")
+		with self.assertRaises(runner.PostCommitError):
+			runner.run(RULES, dry_run=False, user_password="Pw!12345678", seed="s", echo=out.append)
+		order.frappe.db.commit.assert_called_once()
+		order.frappe.db.rollback.assert_not_called()  # rolling back after a commit would be a lie
+		self.assertTrue(any("Pw!12345678" in line for line in out))
+
+	def test_dry_run_changes_nothing(self):
+		order, patches = make_mocks()
+		out, plan = self._run(patches, dry_run=True)
+		order.apply_iso.assert_not_called()
+		order.apply_scrub.assert_not_called()
+		order.frappe.db.commit.assert_not_called()
+		order.frappe.db.rollback.assert_not_called()
+		order.finalize.assert_not_called()
+		self.assertTrue(plan)
+		self.assertIn("dry run", out[0])
+
+	def test_strict_fails_before_any_change_when_a_target_is_missing(self):
+		order, patches = make_mocks()
+		for p in patches.values():
+			p.start()
+			self.addCleanup(p.stop)
+		runner.isolate.build_plan.return_value = [Action("skip", "Missing DocType", note="not on this site")]
+		with self.assertRaises(runner.PreCommitError):
+			runner.run(RULES, dry_run=False, user_password="x", seed="s", echo=lambda _: None, strict=True)
+		order.apply_iso.assert_not_called()
+		order.frappe.db.commit.assert_not_called()
+
+	def test_random_password_is_long_when_none_given(self):
+		_, patches = make_mocks()
+		out, _ = self._run(patches, user_password=None)
+		line = next(line for line in out if line.startswith("Password for ALL users"))
+		self.assertGreaterEqual(len(line.split(": ")[-1]), 12)

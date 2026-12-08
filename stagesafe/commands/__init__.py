@@ -1,10 +1,8 @@
-import secrets
-
 import click
 import frappe
 from frappe.commands import get_site, pass_context
 
-from stagesafe.core import isolate, report, scrub
+from stagesafe.core import runner
 from stagesafe.core.guard import GuardError, check_guard
 from stagesafe.core.rules import RulesError, apply_deep, load_rules
 
@@ -45,26 +43,24 @@ def sanitize(context, dry_run, yes_site, profile, user_password, seed, deep):
 
 	frappe.connect()
 	try:
-		iso_plan = isolate.build_plan(rules)
-		scrub_plan = scrub.build_plan(rules)
-		plan = iso_plan + scrub_plan
-		if dry_run:
-			click.echo(report.format_plan(plan, dry_run=True))
-			return
-		password = user_password or secrets.token_urlsafe(9)
-		isolate.apply_plan(iso_plan)
-		scrub.apply_plan(scrub_plan, seed or secrets.token_hex(8), password)
-		# One deliberate commit: isolate and scrub succeed together or roll back together (see except below).
-		frappe.db.commit()  # nosemgrep
-		isolate.finalize(iso_plan)
-		click.echo(report.format_plan(plan, dry_run=False))
-		click.echo("Report: " + report.write_json(plan, dry_run=False, profile=profile))
-		if rules["scrub"]["reset_passwords"]:
-			click.echo(f"Password for ALL users (including Administrator), shown once, not saved: {password}")
-		click.echo(RESIDUAL)
-	except Exception as e:
-		frappe.db.rollback()
-		raise click.ClickException(f"Failed, rolled back. Nothing was changed. ({e})")
+		runner.run(
+			rules,
+			dry_run=dry_run,
+			user_password=user_password,
+			seed=seed,
+			echo=click.echo,
+			profile=profile,
+		)
+		if not dry_run:
+			click.echo(RESIDUAL)
+	except runner.PreCommitError as e:
+		raise click.ClickException(f"Failed before commit, rolled back, nothing was changed. ({e})")
+	except runner.PostCommitError as e:
+		raise click.ClickException(
+			"The database changes ARE committed, but a step after the commit failed: "
+			f"{e}\nThe scheduler pause and the report may be missing. "
+			f"Fix the cause (for example permissions on site_config.json) and run: bench --site {site} set-config pause_scheduler 1"
+		)
 	finally:
 		frappe.destroy()
 
