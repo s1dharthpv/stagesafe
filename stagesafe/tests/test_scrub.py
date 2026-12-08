@@ -114,3 +114,46 @@ class TestScrub(IntegrationTestCase):
 		self.assertEqual(before, after)
 		self.assertTrue(before)
 		self.assertNotEqual(frappe.db.get_value("User", "ss-mask@example.com", "first_name"), "Maskme")
+
+	def test_unique_column_masks_stay_unique_even_when_the_generator_collides(self):
+		# User.mobile_no is UNIQUE. Force every first attempt to the same value and check the retry.
+		from unittest import mock
+
+		emails = []
+		for i, mobile in enumerate(("9000000001", "9000000002", "9000000003")):
+			email = f"ss-uniq-{i}@example.com"
+			frappe.get_doc({"doctype": "User", "email": email, "first_name": f"U{i}"}).insert(
+				ignore_permissions=True
+			)
+			frappe.db.set_value("User", email, "mobile_no", mobile, update_modified=False)
+			emails.append(email)
+
+		def colliding(gen, original, salt):
+			if salt == "salt":
+				return "5500000000"  # same for everyone on the first attempt
+			return f"55{abs(hash((original, salt))) % 10**8:08d}"
+
+		r = rules(reset_passwords=False, mask=[{"doctype": "User", "fields": {"mobile_no": "phone"}}])
+		# scrub.py holds its own imported reference, so both names must be patched or the
+		# collisions never reach the code under test.
+		with (
+			mock.patch("stagesafe.core.generators.mask_value", colliding),
+			mock.patch("stagesafe.core.scrub.mask_value", colliding),
+		):
+			scrub.apply_plan(scrub.build_plan(r), "salt", "unused")
+		got = [frappe.db.get_value("User", e, "mobile_no") for e in emails]
+		self.assertEqual(len(set(got)), 3)
+		self.assertFalse(set(got) & {"9000000001", "9000000002", "9000000003"})
+
+	def test_blank_generator_on_unique_column_uses_null(self):
+		emails = []
+		for i, mobile in enumerate(("9111111111", "9222222222")):
+			email = f"ss-blank-{i}@example.com"
+			frappe.get_doc({"doctype": "User", "email": email, "first_name": f"B{i}"}).insert(
+				ignore_permissions=True
+			)
+			frappe.db.set_value("User", email, "mobile_no", mobile, update_modified=False)
+			emails.append(email)
+		r = rules(reset_passwords=False, mask=[{"doctype": "User", "fields": {"mobile_no": "blank"}}])
+		scrub.apply_plan(scrub.build_plan(r), "salt", "unused")  # two '' would violate the unique index
+		self.assertEqual([frappe.db.get_value("User", e, "mobile_no") for e in emails], [None, None])

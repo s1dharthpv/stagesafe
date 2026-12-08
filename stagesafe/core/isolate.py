@@ -20,6 +20,7 @@ class Action:
 	value: object = None
 	count: int = 0
 	note: str = ""
+	unique: bool = False  # the column has a UNIQUE index, so blank means NULL, not ''
 
 
 def _meta(doctype):
@@ -77,9 +78,17 @@ def build_plan(rules):
 				plan.append(_skip(dt, f"unsupported fieldtype {df.fieldtype}", field))
 			elif df.fieldtype == "Password":
 				count = frappe.db.count("__Auth", {"doctype": dt, "fieldname": field})
-				plan.append(Action("delete_password", dt, field, count=count))
+				plan.append(Action("delete_password", dt, field, count=count, unique=bool(df.unique)))
 			else:
-				plan.append(Action("blank_field", dt, field, count=_count_nonempty(dt, field, meta)))
+				plan.append(
+					Action(
+						"blank_field",
+						dt,
+						field,
+						count=_count_nonempty(dt, field, meta),
+						unique=bool(df.unique),
+					)
+				)
 
 	if iso["pause_scheduler"]:
 		plan.append(
@@ -97,7 +106,7 @@ def build_plan(rules):
 def _count_nonempty(doctype, field, meta):
 	if meta.issingle:
 		return int(bool(frappe.db.get_single_value(doctype, field)))
-	return frappe.db.count(doctype, {field: ["!=", ""]})
+	return frappe.db.count(doctype, {field: ["is", "set"]})
 
 
 def _set(doctype, field, value, meta):
@@ -105,6 +114,15 @@ def _set(doctype, field, value, meta):
 		frappe.db.set_single_value(doctype, field, value, update_modified=False)
 	else:
 		frappe.db.set_value(doctype, {field: ["!=", value]}, field, value, update_modified=False)
+
+
+def _blank(doctype, field, meta, unique):
+	"""Empty a field. A UNIQUE column gets NULL: many rows may be NULL, but not many ''."""
+	if meta.issingle:
+		frappe.db.set_single_value(doctype, field, "", update_modified=False)
+	else:
+		value = None if unique else ""
+		frappe.db.set_value(doctype, {field: ["is", "set"]}, field, value, update_modified=False)
 
 
 def apply_plan(plan):
@@ -120,11 +138,11 @@ def apply_plan(plan):
 				frappe.db.delete(df.options, {"parenttype": a.doctype})
 			frappe.db.delete(a.doctype)
 		elif a.kind == "blank_field":
-			_set(a.doctype, a.field, "", frappe.get_meta(a.doctype))
+			_blank(a.doctype, a.field, frappe.get_meta(a.doctype), a.unique)
 		elif a.kind == "delete_password":
 			frappe.db.delete("__Auth", {"doctype": a.doctype, "fieldname": a.field})
 			# the column only holds a mask; blank it so the UI shows the field as empty
-			_set(a.doctype, a.field, "", frappe.get_meta(a.doctype))
+			_blank(a.doctype, a.field, frappe.get_meta(a.doctype), a.unique)
 		elif a.kind == "pause_scheduler":
 			from frappe.utils.scheduler import disable_scheduler
 

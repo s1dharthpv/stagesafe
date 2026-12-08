@@ -46,11 +46,11 @@ def _email(h, original):
 
 
 def _handle(h, original):
-	return f"user{h[:8]}"
+	return f"user{h[:12]}"
 
 
 def _phone(h, original):
-	return "5550" + _digits(h, 6)
+	return "55" + _digits(h, 8)
 
 
 def _digits_same_length(h, original):
@@ -91,3 +91,15 @@ def mask_value(generator, original, salt):
 		return original
 	h = _digest(salt, generator, original)
 	return GENERATORS[generator](h, str(original))
+
+
+def mask_unique(generator, original, salt, taken):
+	"""Like mask_value, but never returns a value in `taken` (for UNIQUE columns).
+
+	Retries with a derived salt, so the result is still deterministic for a given salt.
+	"""
+	for attempt in range(1000):
+		value = mask_value(generator, original, salt if attempt == 0 else f"{salt}#{attempt}")
+		if value not in taken:
+			return value
+	raise ValueError(f"Could not find a unique masked value for generator {generator!r}")

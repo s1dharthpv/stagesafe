@@ -7,7 +7,7 @@ Primary keys are not changed (for example User.name is the email), see docs/DESI
 import frappe
 from pypika import Field
 
-from stagesafe.core.generators import mask_value
+from stagesafe.core.generators import mask_unique, mask_value
 from stagesafe.core.isolate import Action, _meta, _skip
 
 
@@ -52,7 +52,16 @@ def build_plan(rules):
 			elif df.fieldtype not in ("Data", "Phone", "Small Text", "Text", "Long Text", "Read Only"):
 				plan.append(_skip(dt, f"unsupported fieldtype {df.fieldtype}", field))
 			else:
-				plan.append(Action("mask", dt, field, generator, len(_nonempty(_read(dt, field), field, dt))))
+				plan.append(
+					Action(
+						"mask",
+						dt,
+						field,
+						generator,
+						len(_nonempty(_read(dt, field), field, dt)),
+						unique=bool(df.unique),
+					)
+				)
 
 	if scrub["reset_passwords"]:
 		users = frappe.db.count("User", {"name": ["!=", "Guest"]})
@@ -65,8 +74,16 @@ def apply_plan(plan, salt, password):
 	for a in plan:
 		if a.kind == "mask":
 			t = _table(a.doctype)
-			for row in _nonempty(_read(a.doctype, a.field), a.field, a.doctype):
-				new = mask_value(a.value, row[a.field], salt)
+			all_rows = _read(a.doctype, a.field)
+			taken = {str(r[a.field]) for r in all_rows if r.get(a.field) not in (None, "")}
+			for row in _nonempty(all_rows, a.field, a.doctype):
+				if a.unique and a.value == "blank":
+					new = None  # many NULLs are allowed in a UNIQUE column, many '' are not
+				elif a.unique:
+					new = mask_unique(a.value, row[a.field], salt, taken)
+					taken.add(new)
+				else:
+					new = mask_value(a.value, row[a.field], salt)
 				frappe.qb.update(t).set(Field(a.field, table=t), new).where(
 					Field("name", table=t) == row["name"]
 				).run()

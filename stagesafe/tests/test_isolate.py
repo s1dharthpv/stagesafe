@@ -138,3 +138,20 @@ class TestIsolate(IntegrationTestCase):
 		self.assertTrue([a for a in deep if a.kind == "delete_rows" and a.doctype == "Comment"])
 		isolate.apply_plan(deep)
 		self.assertEqual(frappe.db.count("Comment"), 0)
+
+	def test_blank_on_unique_column_writes_null_so_many_rows_can_be_blanked(self):
+		# User.api_key is UNIQUE. Writing '' to two rows raises "Duplicate entry '' for key api_key".
+		names = []
+		for i in (1, 2, 3):
+			email = f"ss-key-{i}@example.com"
+			frappe.get_doc({"doctype": "User", "email": email, "first_name": f"K{i}"}).insert(
+				ignore_permissions=True
+			)
+			frappe.db.set_value("User", email, "api_key", f"key-{i}", update_modified=False)
+			names.append(email)
+		plan = isolate.build_plan(rules(secrets=[{"doctype": "User", "fields": ["api_key"]}]))
+		self.assertTrue(plan[0].unique)
+		self.assertGreaterEqual(plan[0].count, 3)
+		isolate.apply_plan(plan)  # must not raise
+		for email in names:
+			self.assertIsNone(frappe.db.get_value("User", email, "api_key"))
