@@ -20,7 +20,7 @@ def residual(deep):
 		)
 	lines += [
 		"  - Files and attachments, free-text fields not in the rules, custom fields not in the rules, dates of birth, salary amounts.",
-		"  - Names typed into documents (customer_name on invoices and so on).",
+		"  - Names typed into documents (customer_name on invoices and so on). customer_name, supplier_name and a lead's company_name are left alone; for an individual they are a real person's name.",
 		"  - Secrets in ordinary text fields of custom apps are removed only if your rules list them.",
 		"  - The restored backup is still on disk in the site's private/backups folder. Delete it.",
 		"  - Every user shares one password, so do not expose this site to the internet.",

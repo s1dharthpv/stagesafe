@@ -147,6 +147,8 @@ class TestSanitizeCli(unittest.TestCase):
 			self.assertIn("Document names", text)
 			self.assertIn("private/backups", text)
 			self.assertIn("ordinary text fields", text)
+			self.assertIn("customer_name", text)
+			self.assertIn("real person", text)
 
 	def test_post_commit_hint_gives_both_recovery_commands(self):
 		fake = mock.MagicMock()

@@ -50,7 +50,7 @@ Read this before sharing a sanitized site.
 
 - `User.name` is the real email and is not renamed, so real emails remain in user links and `owner` and `modified_by` fields. Likewise document names of Contact, Address, Customer, Supplier and Employee can contain real names.
 - History tables unless you pass `--deep`.
-- Files and attachments, free-text fields and custom fields that are not in the rules, dates of birth, salary amounts, names typed into documents.
+- Files and attachments, free-text fields and custom fields that are not in the rules, dates of birth, salary amounts, names typed into documents. `customer_name` and `supplier_name` are left alone, so for an individual they are a real person's name.
 - Every user shares one password, so do not expose the site to the internet.
 - The restored backup file is still on disk in the site's `private/backups` folder (and `private/files` if you restored files). Delete it.
 - Large sites: masking is row by row in one transaction and has only been tested on small data.
