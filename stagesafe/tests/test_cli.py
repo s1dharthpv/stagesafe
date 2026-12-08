@@ -1,11 +1,10 @@
 """CLI-level tests. frappe and the runner are mocked, so no database is touched.
 
-The bench context is an attribute-only object (CliCtxObj in v16): it has no .get(). The tests use
-the same shape on purpose; a dict-like fake once hid a crash that only the real CLI showed.
+The bench context is NOT dict-like on v16 (CliCtxObj has no .get()), and is item-accessed on v15. See
+the Ctx class below.
 """
 
 import unittest
-from types import SimpleNamespace
 from unittest import mock
 
 from click.testing import CliRunner
@@ -13,8 +12,29 @@ from click.testing import CliRunner
 from stagesafe import commands as cmd
 
 
+class Ctx:
+	"""A bench context that works with both Frappe versions' pass_context.
+
+	v15 reads ctx.obj["profile"] and passes frappe._dict(ctx.obj) to the command (needs item access
+	and keys()). v16 uses attributes and passes the object itself. It deliberately has NO .get(): that
+	is what v16's CliCtxObj lacks, and a dict-like fake once hid a crash the real CLI showed.
+	"""
+
+	def __init__(self, sites):
+		self.sites = list(sites)
+		self.force = False
+		self.profile = False
+		self.verbose = False
+
+	def keys(self):
+		return ["sites", "force", "profile", "verbose"]
+
+	def __getitem__(self, key):
+		return getattr(self, key)
+
+
 def ctx(sites):
-	return SimpleNamespace(sites=list(sites), force=False, profile=False, verbose=False)
+	return Ctx(sites)
 
 
 def invoke(args, sites=("stg.local",), site_config=None, merged=None):
