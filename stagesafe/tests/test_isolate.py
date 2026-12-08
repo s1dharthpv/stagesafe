@@ -289,6 +289,15 @@ class TestIsolate(IntegrationTestCase):
 			self.assertFalse(frappe.db.get_value("Social Login Key", name, "client_id"))
 			self.assertEqual(frappe.db.get_value("Social Login Key", name, "enable_social_login"), 0)
 
+	def _start_unmuted(self):
+		"""Explicit precondition: a site that is NOT muted, whatever state the test site was left in."""
+		from unittest import mock
+
+		patcher = mock.patch.dict(frappe.conf, {"mute_emails": 0})
+		patcher.start()
+		self.addCleanup(patcher.stop)
+		frappe.db.set_default("suspend_email_queue", 0)
+
 	def test_muted_mail_can_never_be_sent_but_the_same_mail_is_sendable_when_not_muted(self):
 		"""What the mute locks really do, read from Frappe: mail is still QUEUED, but can_send_now() is False.
 
@@ -298,7 +307,7 @@ class TestIsolate(IntegrationTestCase):
 		"""
 		from unittest import mock
 
-		frappe.db.set_default("suspend_email_queue", 0)  # known starting point; the test site may differ
+		self._start_unmuted()
 		with mock.patch.dict(frappe.conf, {"mute_emails": 1}):
 			self.assertTrue(frappe.are_emails_muted())
 			frappe.sendmail(recipients=["real.customer@example.com"], subject="s", message="m")
@@ -309,7 +318,7 @@ class TestIsolate(IntegrationTestCase):
 
 	def test_mute_emails_step_suspends_the_queue_inside_the_transaction(self):
 		"""The DB half of the lock is restored with the data and set transactionally (not only site_config)."""
-		frappe.db.set_default("suspend_email_queue", 0)
+		self._start_unmuted()
 		row = frappe.get_doc(
 			{
 				"doctype": "Email Queue",
