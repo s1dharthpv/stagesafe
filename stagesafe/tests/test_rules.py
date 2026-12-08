@@ -181,3 +181,13 @@ class TestRulesFile(unittest.TestCase):
 			self.assertIn(doctype, masked)
 		for doctype in ("Deleted Document", "Access Log", "Prepared Report", "Scheduled Job Log"):
 			self.assertIn(doctype, rules["isolate"]["deep_clear_rows"])
+
+	def test_clear_search_index_defaults_on_and_can_be_turned_off_explicitly(self):
+		self.assertTrue(load_rules("default")["scrub"]["clear_search_index"])
+		import tempfile
+		from pathlib import Path
+
+		with tempfile.TemporaryDirectory() as d:
+			p = Path(d) / "m.yaml"
+			p.write_text("extends: default\nscrub:\n  clear_search_index: false\n")
+			self.assertFalse(load_rules(path=p)["scrub"]["clear_search_index"])

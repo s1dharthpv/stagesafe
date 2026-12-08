@@ -11,6 +11,15 @@ from stagesafe.core.generators import mask_unique, mask_value
 from stagesafe.core.isolate import Action, _meta, _skip
 
 
+def _search_index_exists():
+	return bool(
+		frappe.db.sql(
+			"select count(*) from information_schema.tables "
+			"where table_schema = database() and table_name = '__global_search'"
+		)[0][0]
+	)
+
+
 def _table(doctype):
 	return frappe.qb.DocType(doctype)
 
@@ -71,6 +80,12 @@ def build_plan(rules):
 		count = frappe.db.sql("select count(*) from tabSessions")[0][0]
 		plan.append(Action("clear_sessions", "Sessions", "all sessions", count=int(count)))
 
+	if scrub["clear_search_index"] and _search_index_exists():
+		# Masking is a direct UPDATE, which never re-indexes. Frappe's search index keeps the ORIGINAL
+		# text of every searchable field (Contact, Address, User, ...), so the real data would stay findable.
+		count = frappe.db.sql("select count(*) from __global_search")[0][0]
+		plan.append(Action("clear_search_index", "__global_search", "all entries", count=int(count)))
+
 	if scrub["reset_passwords"]:
 		users = frappe.db.count("User", {"name": ["!=", "Guest"]})
 		plan.append(Action("reset_passwords", "User", "password", count=users))
@@ -97,6 +112,8 @@ def apply_plan(plan, salt, password):
 				).run()
 		elif a.kind == "clear_sessions":
 			frappe.db.delete("Sessions")
+		elif a.kind == "clear_search_index":
+			frappe.db.delete("__global_search")  # Frappe's own reset() does exactly this
 		elif a.kind == "reset_passwords":
 			from frappe.utils.password import update_password
 

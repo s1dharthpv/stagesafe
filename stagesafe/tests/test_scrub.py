@@ -12,7 +12,7 @@ from stagesafe.core.rules import validate_rules
 
 def rules(**scrub_rules):
 	"""Scrub rules with sessions left alone unless a test asks, so tests stay independent."""
-	return validate_rules({"scrub": {"clear_sessions": False, **scrub_rules}})
+	return validate_rules({"scrub": {"clear_sessions": False, "clear_search_index": False, **scrub_rules}})
 
 
 def make_contact(first, email):
@@ -198,3 +198,27 @@ class TestScrub(IntegrationTestCase):
 		self.assertEqual(plan[0].kind, "mask")  # was skipped as an unsupported fieldtype before
 		scrub.apply_plan(plan, "salt", "unused")
 		self.assertEqual(frappe.db.get_value("Note", note.name, "content"), "REDACTED")
+
+	def test_masked_personal_data_does_not_survive_in_the_search_index(self):
+		"""Masking is a raw UPDATE, so Frappe's search index keeps the ORIGINAL name unless it is cleared."""
+		from frappe.utils.global_search import sync_global_search, update_global_search
+
+		contact = make_contact("Searchable", "searchable@realcompany.com")
+		update_global_search(contact)
+		sync_global_search()
+
+		def hits():
+			return frappe.db.sql(
+				"select count(*) from __global_search where content like %s", ("%Searchable%",)
+			)[0][0]
+
+		self.assertGreaterEqual(hits(), 1)  # the real name is in the index
+		mask = [{"doctype": "Contact", "fields": {"first_name": "first_name"}}]
+
+		scrub.apply_plan(scrub.build_plan(rules(reset_passwords=False, mask=mask)), "salt", "unused")
+		self.assertGreaterEqual(hits(), 1)  # THE LEAK: masked in the table, still searchable by the real name
+
+		plan = scrub.build_plan(rules(reset_passwords=False, mask=mask, clear_search_index=True))
+		self.assertGreaterEqual(next(a for a in plan if a.kind == "clear_search_index").count, 1)
+		scrub.apply_plan(plan, "salt", "unused")
+		self.assertEqual(hits(), 0)

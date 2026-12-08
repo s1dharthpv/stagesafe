@@ -92,6 +92,7 @@ isolate:
 scrub:
   reset_passwords: true   # every user including Administrator, except Guest
   clear_sessions: true    # restored prod sessions would otherwise outlive the password reset
+  clear_search_index: true  # masking is raw SQL and never re-indexes: the original text stays searchable
   mask:
     # Primary keys are not changed: User.name is the email, so User.email is not masked (see DESIGN.md).
     - doctype: User
