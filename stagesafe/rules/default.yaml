@@ -113,9 +113,9 @@ scrub:
       fields: {account_name: name, iban: digits, bank_account_no: digits}
     # ERPNext: contact data copied onto parties and documents. Absent on sites without ERPNext (skipped).
     - doctype: Lead
-      fields: {lead_name: name, email_id: email, phone: phone, mobile_no: phone, whatsapp_no: phone}
+      fields: {first_name: first_name, middle_name: blank, last_name: last_name, lead_name: name, email_id: email, phone: phone, mobile_no: phone, whatsapp_no: phone}
     - doctype: Customer
-      fields: {email_id: email, mobile_no: phone, primary_address: text}
+      fields: {first_name: first_name, last_name: last_name, email_id: email, mobile_no: phone, primary_address: text}
     - doctype: Supplier
       fields: {email_id: email, mobile_no: phone, primary_address: text}
     - doctype: Opportunity

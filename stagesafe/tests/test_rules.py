@@ -219,3 +219,12 @@ class TestRulesFile(unittest.TestCase):
 			"    - {doctype: My Integration, values: {enabled: 0}}\n"
 		)
 		self.assertTrue(any(r["doctype"] == "My Integration" for r in mine["isolate"]["set_values"]))
+
+	def test_lead_and_customer_personal_name_fields_are_masked(self):
+		"""Found by a live ERPNext run: Lead.first_name/middle_name/last_name and the Customer.first_name and
+		last_name copies of the primary contact's name were left real (only lead_name was masked)."""
+		masks = {r["doctype"]: r["fields"] for r in load_rules("default")["scrub"]["mask"]}
+		for field in ("first_name", "middle_name", "last_name"):
+			self.assertIn(field, masks["Lead"])
+		for field in ("first_name", "last_name"):
+			self.assertIn(field, masks["Customer"])
