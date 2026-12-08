@@ -1,1 +1,112 @@
-"""Stub: see docs/DESIGN.md. Not implemented in the scaffold."""
+"""Load and validate a rules profile. Typos in a rules file must fail loudly, never be ignored."""
+
+import re
+from pathlib import Path
+
+import yaml
+
+RULES_DIR = Path(__file__).resolve().parent.parent / "rules"
+_PROFILE_RE = re.compile(r"^[a-z0-9_]+$")
+_FIELD_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
+_TOP_KEYS = {"profile", "isolate", "scrub"}
+_ISOLATE_KEYS = {"pause_scheduler", "set_values", "clear_rows", "secrets"}
+
+
+class RulesError(Exception):
+	pass
+
+
+def load_rules(profile="default", path=None):
+	"""Return validated rules for a profile (or an explicit file path)."""
+	if path is None:
+		if not _PROFILE_RE.match(profile or ""):
+			raise RulesError(f"Invalid profile name: {profile!r}")
+		path = RULES_DIR / f"{profile}.yaml"
+	path = Path(path)
+	if not path.is_file():
+		raise RulesError(f"Rules file not found: {path}")
+	try:
+		data = yaml.safe_load(path.read_text())
+	except yaml.YAMLError as e:
+		raise RulesError(f"Rules file is not valid YAML: {e}")
+	return validate_rules(data)
+
+
+def validate_rules(data):
+	if not isinstance(data, dict):
+		raise RulesError("Rules must be a mapping.")
+	_no_unknown(data, _TOP_KEYS, "top level")
+
+	isolate = data.get("isolate") or {}
+	if not isinstance(isolate, dict):
+		raise RulesError("'isolate' must be a mapping.")
+	_no_unknown(isolate, _ISOLATE_KEYS, "isolate")
+
+	out = {
+		"profile": str(data.get("profile", "custom")),
+		"isolate": {
+			"pause_scheduler": _bool(isolate.get("pause_scheduler", True), "isolate.pause_scheduler"),
+			"set_values": [_set_value(r) for r in _list(isolate, "set_values")],
+			"clear_rows": [_doctype(r, "isolate.clear_rows") for r in _list(isolate, "clear_rows")],
+			"secrets": [_secret(r) for r in _list(isolate, "secrets")],
+		},
+		"scrub": _list(data, "scrub"),
+	}
+	return out
+
+
+def _no_unknown(mapping, allowed, where):
+	unknown = set(mapping) - allowed
+	if unknown:
+		raise RulesError(f"Unknown key(s) in {where}: {sorted(unknown)}")
+
+
+def _list(mapping, key):
+	value = mapping.get(key) or []
+	if not isinstance(value, list):
+		raise RulesError(f"'{key}' must be a list.")
+	return value
+
+
+def _bool(value, where):
+	if not isinstance(value, bool):
+		raise RulesError(f"{where} must be true or false.")
+	return value
+
+
+def _doctype(value, where):
+	if not isinstance(value, str) or not value.strip():
+		raise RulesError(f"{where}: DocType name must be a non-empty string.")
+	return value
+
+
+def _field(value, where):
+	if not isinstance(value, str) or not _FIELD_RE.match(value):
+		raise RulesError(f"{where}: invalid fieldname {value!r}.")
+	return value
+
+
+def _set_value(rule):
+	if not isinstance(rule, dict):
+		raise RulesError("Each set_values entry must be a mapping.")
+	_no_unknown(rule, {"doctype", "values"}, "set_values entry")
+	doctype = _doctype(rule.get("doctype"), "set_values")
+	values = rule.get("values")
+	if not isinstance(values, dict) or not values:
+		raise RulesError(f"set_values for {doctype}: 'values' must be a non-empty mapping.")
+	for field, value in values.items():
+		_field(field, f"set_values {doctype}")
+		if not isinstance(value, (int, str)) or isinstance(value, bool):
+			raise RulesError(f"set_values {doctype}.{field}: value must be an int or string.")
+	return {"doctype": doctype, "values": dict(values)}
+
+
+def _secret(rule):
+	if not isinstance(rule, dict):
+		raise RulesError("Each secrets entry must be a mapping.")
+	_no_unknown(rule, {"doctype", "fields"}, "secrets entry")
+	doctype = _doctype(rule.get("doctype"), "secrets")
+	fields = rule.get("fields")
+	if not isinstance(fields, list) or not fields:
+		raise RulesError(f"secrets for {doctype}: 'fields' must be a non-empty list.")
+	return {"doctype": doctype, "fields": [_field(f, f"secrets {doctype}") for f in fields]}

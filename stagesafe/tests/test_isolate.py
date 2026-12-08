@@ -1,0 +1,118 @@
+import frappe
+from frappe.utils.password import get_decrypted_password, set_encrypted_password
+
+try:
+	from frappe.tests import IntegrationTestCase
+except ImportError:  # Frappe v15
+	from frappe.tests.utils import FrappeTestCase as IntegrationTestCase
+
+from stagesafe.core import isolate
+from stagesafe.core.rules import validate_rules
+
+
+def rules(**isolate_rules):
+	return validate_rules({"isolate": {"pause_scheduler": False, **isolate_rules}})
+
+
+def make_notification(name, enabled=1):
+	return frappe.get_doc(
+		{
+			"doctype": "Notification",
+			"name": name,
+			"subject": f"subject {name}",
+			"document_type": "User",
+			"event": "New",
+			"channel": "System Notification",
+			"enabled": enabled,
+			"message": "x",
+			"recipients": [{"receiver_by_role": "System Manager"}],
+		}
+	).insert(ignore_permissions=True, ignore_mandatory=True)
+
+
+class TestIsolate(IntegrationTestCase):
+	def test_set_value_disables_all_rows_and_leaves_other_fields(self):
+		make_notification("ss-test-a")
+		make_notification("ss-test-b")
+		r = rules(set_values=[{"doctype": "Notification", "values": {"enabled": 0}}])
+		plan = isolate.build_plan(r)
+		self.assertGreaterEqual(plan[0].count, 2)
+		isolate.apply_plan(plan)
+		self.assertEqual(frappe.db.count("Notification", {"enabled": 1}), 0)
+		# a field that is not in the rules is untouched
+		self.assertEqual(frappe.db.get_value("Notification", "ss-test-a", "subject"), "subject ss-test-a")
+
+	def test_password_field_wiped_from_auth_and_column(self):
+		doc = frappe.get_doc("Google Settings")
+		doc.client_id = "ss-id"
+		doc.client_secret = "ss-secret"
+		doc.flags.ignore_mandatory = True
+		doc.save(ignore_permissions=True)
+		self.assertEqual(
+			get_decrypted_password("Google Settings", "Google Settings", "client_secret"), "ss-secret"
+		)
+
+		r = rules(secrets=[{"doctype": "Google Settings", "fields": ["client_secret", "client_id"]}])
+		plan = isolate.build_plan(r)
+		kinds = {a.field: a.kind for a in plan}
+		self.assertEqual(kinds["client_secret"], "delete_password")
+		self.assertEqual(kinds["client_id"], "blank_field")
+		isolate.apply_plan(plan)
+
+		self.assertEqual(
+			frappe.db.count("__Auth", {"doctype": "Google Settings", "fieldname": "client_secret"}), 0
+		)
+		self.assertFalse(
+			get_decrypted_password(
+				"Google Settings", "Google Settings", "client_secret", raise_exception=False
+			)
+		)
+		self.assertFalse(frappe.db.get_single_value("Google Settings", "client_secret"))
+		self.assertFalse(frappe.db.get_single_value("Google Settings", "client_id"))
+
+	def test_clear_rows_removes_parent_and_child_rows(self):
+		frappe.get_doc(
+			{
+				"doctype": "Email Queue",
+				"sender": "a@example.com",
+				"message": "hello",
+				"status": "Not Sent",
+				"recipients": [{"recipient": "b@example.com"}],
+			}
+		).insert(ignore_permissions=True, ignore_mandatory=True)
+		self.assertGreaterEqual(frappe.db.count("Email Queue Recipient"), 1)
+		isolate.apply_plan(isolate.build_plan(rules(clear_rows=["Email Queue"])))
+		self.assertEqual(frappe.db.count("Email Queue"), 0)
+		self.assertEqual(frappe.db.count("Email Queue Recipient"), 0)
+
+	def test_missing_doctype_and_field_are_skipped_not_fatal(self):
+		r = rules(
+			set_values=[
+				{"doctype": "No Such DocType ZZ", "values": {"enabled": 0}},
+				{"doctype": "Notification", "values": {"no_such_field": 0}},
+			],
+			secrets=[{"doctype": "No Such DocType ZZ", "fields": ["secret"]}],
+		)
+		plan = isolate.build_plan(r)
+		self.assertTrue(plan and all(a.kind == "skip" for a in plan))
+		isolate.apply_plan(plan)  # must not raise
+
+	def test_second_run_changes_nothing(self):
+		make_notification("ss-test-c")
+		r = rules(set_values=[{"doctype": "Notification", "values": {"enabled": 0}}])
+		isolate.apply_plan(isolate.build_plan(r))
+		again = isolate.build_plan(r)
+		self.assertEqual(sum(a.count for a in again), 0)
+
+	def test_unlisted_doctype_untouched(self):
+		before = frappe.db.get_value("User", "Administrator", ["email", "enabled"])
+		isolate.apply_plan(isolate.build_plan(rules(clear_rows=["Email Queue"])))
+		self.assertEqual(frappe.db.get_value("User", "Administrator", ["email", "enabled"]), before)
+
+	def test_pause_scheduler_action_sets_system_setting(self):
+		frappe.db.set_single_value("System Settings", "enable_scheduler", 1)
+		r = validate_rules({"isolate": {"pause_scheduler": True}})
+		plan = isolate.build_plan(r)
+		self.assertEqual(plan[0].count, 1)
+		isolate.apply_plan(plan)
+		self.assertEqual(int(frappe.db.get_single_value("System Settings", "enable_scheduler")), 0)

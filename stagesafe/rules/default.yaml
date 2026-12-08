@@ -1,8 +1,63 @@
-# Default profile. Shape only; real lists are built in the isolate/scrub steps.
-# Any field not listed here is left untouched.
+# Default profile. Any field or DocType not listed is left untouched.
+# DocTypes or fields that do not exist on the site (other Frappe version, app not installed)
+# are skipped and reported as warnings.
+# Source of the lists: docs/ISOLATE_TARGETS.md (read from installed source, 2026-12-08).
 profile: default
 isolate:
-  disable: []
-  clear_rows: []
-  blank_fields: []
+  pause_scheduler: true
+  set_values:
+    - {doctype: Email Account, values: {enable_incoming: 0, enable_outgoing: 0}}
+    - {doctype: Notification, values: {enabled: 0}}
+    - {doctype: Webhook, values: {enabled: 0}}
+    - {doctype: Auto Repeat, values: {disabled: 1}}
+    - {doctype: Auto Email Report, values: {enabled: 0}}
+    - {doctype: Social Login Key, values: {enable_social_login: 0}}
+    - {doctype: Google Calendar, values: {enable: 0}}
+    - {doctype: Google Contacts, values: {enable: 0}}
+    - {doctype: Google Settings, values: {enable: 0}}
+    - {doctype: LDAP Settings, values: {enabled: 0}}
+    - {doctype: Push Notification Settings, values: {enable_push_notification_relay: 0}}
+  clear_rows:
+    - Email Queue
+    - Token Cache
+    - OAuth Bearer Token
+    - OAuth Authorization Code
+  secrets:
+    # Frappe core
+    - {doctype: Email Account, fields: [password, api_key, api_secret]}
+    - {doctype: Connected App, fields: [client_secret]}
+    - {doctype: OAuth Client, fields: [client_secret]}
+    - {doctype: Social Login Key, fields: [client_secret]}
+    - {doctype: Google Settings, fields: [client_secret, api_key]}
+    - {doctype: Google Calendar, fields: [refresh_token, authorization_code]}
+    - {doctype: Google Contacts, fields: [refresh_token, authorization_code]}
+    - {doctype: Google Drive, fields: [refresh_token]}
+    - {doctype: Dropbox Settings, fields: [app_secret_key, dropbox_refresh_token, dropbox_access_token]}
+    - {doctype: S3 Backup Settings, fields: [secret_access_key]}
+    - {doctype: LDAP Settings, fields: [password]}
+    - {doctype: Push Notification Settings, fields: [api_key, api_secret]}
+    - {doctype: Geolocation Settings, fields: [api_key]}
+    - {doctype: Webhook, fields: [webhook_secret]}
+    - {doctype: Slack Webhook URL, fields: [webhook_url]}
+    - {doctype: Website Settings, fields: [indexing_refresh_token]}
+    # ERPNext
+    - {doctype: Plaid Settings, fields: [plaid_client_id, plaid_secret]}
+    - {doctype: Bank, fields: [plaid_access_token]}
+    - {doctype: Bank Account, fields: [statement_password]}
+    - {doctype: Currency Exchange Settings, fields: [access_key]}
+    - {doctype: Video Settings, fields: [api_key]}
+    - {doctype: Appointment, fields: [verification_token]}
+    # India Compliance
+    - {doctype: GST Settings, fields: [api_secret]}
+    - {doctype: GST Credential, fields: [password, auth_token]}
+    - {doctype: GSTR Action, fields: [token]}
+    # Payments app
+    - {doctype: Razorpay Settings, fields: [api_key, api_secret]}
+    - {doctype: Stripe Settings, fields: [secret_key]}
+    - {doctype: PayPal Settings, fields: [api_password]}
+    - {doctype: Paytm Settings, fields: [merchant_key]}
+    - {doctype: Paymob Settings, fields: [api_key, public_key, hmac, token, secret_key]}
+    - {doctype: Braintree Settings, fields: [private_key]}
+    - {doctype: GoCardless Settings, fields: [access_token, webhooks_secret]}
+    - {doctype: Mpesa Settings, fields: [consumer_secret, online_passkey]}
 scrub: []
