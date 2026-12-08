@@ -1,0 +1,8 @@
+# Default profile. Shape only; real lists are built in the isolate/scrub steps.
+# Any field not listed here is left untouched.
+profile: default
+isolate:
+  disable: []
+  clear_rows: []
+  blank_fields: []
+scrub: []
