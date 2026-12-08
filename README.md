@@ -70,6 +70,10 @@ bench --site test_site run-tests --app stagesafe
 
 Database tests need Redis for the bench. They roll back and never commit. Install `pre-commit` and enable it (`pre-commit install`); CI runs ruff and Semgrep.
 
+## Support and privacy
+
+See [SUPPORT.md](SUPPORT.md) for how to get help and what to include, and [PRIVACY.md](PRIVACY.md): the app makes no network calls and sends nothing anywhere.
+
 ## License
 
 MIT
