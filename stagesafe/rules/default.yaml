@@ -40,6 +40,10 @@ isolate:
     - Webhook Request Log
     - Notification Log
     - Route History
+    - Deleted Document      # full JSON of every deleted record
+    - Access Log
+    - Prepared Report
+    - Scheduled Job Log
   secrets:
     # Frappe core
     - {doctype: Email Account, fields: [password, api_key, api_secret]}
@@ -91,7 +95,9 @@ scrub:
   mask:
     # Primary keys are not changed: User.name is the email, so User.email is not masked (see DESIGN.md).
     - doctype: User
-      fields: {first_name: first_name, middle_name: blank, last_name: last_name, full_name: name, username: handle, phone: phone, mobile_no: phone, location: blank, bio: blank}
+      fields: {first_name: first_name, middle_name: blank, last_name: last_name, full_name: name, username: handle, phone: phone, mobile_no: phone, location: blank, bio: blank, last_ip: blank}
+    - doctype: User Social Login
+      fields: {userid: handle}
     - doctype: Contact
       fields: {first_name: first_name, middle_name: blank, last_name: last_name, full_name: name, email_id: email, phone: phone, mobile_no: phone}
     - doctype: Contact Email
@@ -104,3 +110,26 @@ scrub:
       fields: {first_name: first_name, middle_name: blank, last_name: last_name, employee_name: name, cell_number: phone, emergency_phone_number: phone, prefered_email: email, company_email: email, personal_email: email, permanent_address: address_line, current_address: address_line, bank_ac_no: digits, iban: digits, passport_number: digits}
     - doctype: Bank Account
       fields: {account_name: name, iban: digits, bank_account_no: digits}
+    # ERPNext: contact data copied onto parties and documents. Absent on sites without ERPNext (skipped).
+    - doctype: Lead
+      fields: {lead_name: name, email_id: email, phone: phone, mobile_no: phone, whatsapp_no: phone}
+    - doctype: Customer
+      fields: {email_id: email, mobile_no: phone, primary_address: text}
+    - doctype: Supplier
+      fields: {email_id: email, mobile_no: phone, primary_address: text}
+    - doctype: Opportunity
+      fields: {contact_display: name, contact_email: email, contact_mobile: phone, phone: phone, address_display: text}
+    - doctype: Quotation
+      fields: {contact_display: name, contact_email: email, contact_mobile: phone, address_display: text, shipping_address: text}
+    - doctype: Sales Order
+      fields: {contact_display: name, contact_email: email, contact_mobile: phone, contact_phone: phone, address_display: text, shipping_address: text, dispatch_address: text}
+    - doctype: Sales Invoice
+      fields: {contact_display: name, contact_email: email, contact_mobile: phone, address_display: text, shipping_address: text, dispatch_address: text}
+    - doctype: Delivery Note
+      fields: {contact_display: name, contact_email: email, contact_mobile: phone, address_display: text, shipping_address: text, dispatch_address: text}
+    - doctype: Purchase Order
+      fields: {contact_display: name, contact_email: email, contact_mobile: phone, address_display: text}
+    - doctype: Purchase Invoice
+      fields: {contact_display: name, contact_email: email, contact_mobile: phone, address_display: text}
+    - doctype: Purchase Receipt
+      fields: {contact_display: name, contact_email: email, contact_mobile: phone, address_display: text}

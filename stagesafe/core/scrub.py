@@ -20,6 +20,9 @@ def _read(doctype, field):
 	return frappe.qb.from_(t).select(Field("name", table=t), Field(field, table=t)).run(as_dict=True)
 
 
+# Text Editor: ERPNext address/contact display fields are Small Text on v15 but Text Editor on v16.
+MASKABLE_TYPES = ("Data", "Phone", "Small Text", "Text", "Long Text", "Read Only", "Text Editor")
+
 # System records keep their identity; their names are not personal data.
 SYSTEM_USERS = ("Administrator", "Guest")
 
@@ -49,7 +52,7 @@ def build_plan(rules):
 			df = meta.get_field(field)
 			if df is None:
 				plan.append(_skip(dt, "field not on this site", field))
-			elif df.fieldtype not in ("Data", "Phone", "Small Text", "Text", "Long Text", "Read Only"):
+			elif df.fieldtype not in MASKABLE_TYPES:
 				plan.append(_skip(dt, f"unsupported fieldtype {df.fieldtype}", field))
 			else:
 				plan.append(

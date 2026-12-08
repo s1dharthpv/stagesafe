@@ -171,3 +171,13 @@ class TestRulesFile(unittest.TestCase):
 			p = Path(d) / "m.yaml"
 			p.write_text("extends: default\nscrub:\n  clear_sessions: false\n")
 			self.assertFalse(load_rules(path=p)["scrub"]["clear_sessions"])
+
+	def test_default_covers_erpnext_contact_data_and_extra_history(self):
+		rules = load_rules("default")
+		masked = {r["doctype"] for r in rules["scrub"]["mask"]}
+		for doctype in ("Lead", "Customer", "Supplier", "Opportunity", "Quotation", "Sales Order",
+			"Sales Invoice", "Delivery Note", "Purchase Order", "Purchase Invoice", "Purchase Receipt",
+			"User Social Login"):  # fmt: skip
+			self.assertIn(doctype, masked)
+		for doctype in ("Deleted Document", "Access Log", "Prepared Report", "Scheduled Job Log"):
+			self.assertIn(doctype, rules["isolate"]["deep_clear_rows"])

@@ -176,3 +176,15 @@ class TestScrub(IntegrationTestCase):
 		with mock.patch("frappe.clear_cache") as clear:
 			scrub.apply_plan(scrub.build_plan(rules(reset_passwords=False, clear_sessions=True)), "s", "x")
 		clear.assert_not_called()
+
+	def test_text_editor_fields_are_masked_v16_address_displays_are_text_editor(self):
+		note = frappe.get_doc(
+			{"doctype": "Note", "title": "ss-note", "content": "<p>12 Real Road, Kochi 682001</p>"}
+		).insert(ignore_permissions=True)
+		self.assertEqual(frappe.get_meta("Note").get_field("content").fieldtype, "Text Editor")
+		plan = scrub.build_plan(
+			rules(reset_passwords=False, mask=[{"doctype": "Note", "fields": {"content": "text"}}])
+		)
+		self.assertEqual(plan[0].kind, "mask")  # was skipped as an unsupported fieldtype before
+		scrub.apply_plan(plan, "salt", "unused")
+		self.assertEqual(frappe.db.get_value("Note", note.name, "content"), "REDACTED")
