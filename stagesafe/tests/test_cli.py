@@ -156,6 +156,8 @@ class TestSanitizeCli(unittest.TestCase):
 			result = CliRunner().invoke(cmd.sanitize, ["--yes-site", "stg.local"], obj=ctx(["stg.local"]))
 		self.assertIn("set-config pause_scheduler 1", result.output)
 		self.assertIn("set-config mute_emails 1", result.output)
+		self.assertIn("clear-cache", result.output)
+		self.assertIn("restart the bench processes", result.output)
 
 	def test_deep_with_no_history_list_is_an_error_not_a_silent_no_op(self):
 		from stagesafe.core.rules import validate_rules

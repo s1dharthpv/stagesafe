@@ -100,3 +100,29 @@ class TestCommitBoundary(unittest.TestCase):
 		out, _ = self._run(patches, user_password=None)
 		line = next(line for line in out if line.startswith("Password for ALL users"))
 		self.assertGreaterEqual(len(line.split(": ")[-1]), 12)
+
+	def test_a_failed_config_write_does_not_skip_the_cache_clear_or_the_report(self):
+		order, patches = make_mocks()
+		out = []
+		for p in patches.values():
+			p.start()
+			self.addCleanup(p.stop)
+		runner.isolate.finalize.side_effect = OSError("site folder is read-only")
+		with self.assertRaises(runner.PostCommitError) as ctx:
+			runner.run(RULES, dry_run=False, user_password="Pw!12345678", seed="s", echo=out.append)
+		order.frappe.clear_cache.assert_called_once()  # stale workers would otherwise keep the old rows
+		self.assertTrue(any(line.startswith("Report:") for line in out))  # the report was still written
+		self.assertIn("config write", str(ctx.exception))
+		self.assertNotIn("cache clear", str(ctx.exception))  # it did not fail, so it is not blamed
+
+	def test_every_failed_post_commit_step_is_named_in_the_error(self):
+		order, patches = make_mocks()
+		for p in patches.values():
+			p.start()
+			self.addCleanup(p.stop)
+		runner.isolate.finalize.side_effect = OSError("read-only")
+		order.frappe.clear_cache.side_effect = RuntimeError("redis down")
+		with self.assertRaises(runner.PostCommitError) as ctx:
+			runner.run(RULES, dry_run=False, user_password="x", seed="s", echo=lambda _: None)
+		self.assertIn("config write", str(ctx.exception))
+		self.assertIn("cache clear", str(ctx.exception))

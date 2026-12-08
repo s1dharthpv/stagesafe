@@ -110,10 +110,12 @@ def sanitize(
 		raise click.ClickException(f"Failed before commit, rolled back, nothing was changed. ({e})")
 	except runner.PostCommitError as e:
 		raise click.ClickException(
-			"The database changes ARE committed, but a step after the commit failed: "
-			f"{e}\nThe scheduler pause, the email mute in site_config and the report may be missing. "
-			"Fix the cause (for example permissions on the site folder) and run: "
-			f"bench --site {site} set-config pause_scheduler 1 && bench --site {site} set-config mute_emails 1"
+			"The database changes ARE committed, but these steps after the commit failed: "
+			f"{e}\n"
+			"Fix the cause (for example permissions on the site folder), then finish by hand: "
+			f"bench --site {site} set-config pause_scheduler 1 && "
+			f"bench --site {site} set-config mute_emails 1 && bench --site {site} clear-cache\n"
+			"Then restart the bench processes: running web and worker processes keep caches in memory."
 		)
 	finally:
 		frappe.destroy()

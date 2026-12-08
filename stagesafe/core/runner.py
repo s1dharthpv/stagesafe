@@ -4,7 +4,8 @@ Failure model (this matters, see tests/test_runner.py):
 - Anything that fails BEFORE the commit is rolled back and raises PreCommitError.
 - The commit is the point of no return.
 - Anything that fails AFTER the commit raises PostCommitError. The database is already changed,
-  so the new password is printed first and the error says so plainly.
+  so the new password is printed first and the error says so plainly. Every post-commit step still
+  runs even if an earlier one failed, and the error lists all that did.
 """
 
 import secrets
@@ -51,11 +52,20 @@ def run(rules, *, dry_run, user_password, seed, echo, strict=False, profile="def
 	if rules["scrub"]["reset_passwords"]:
 		echo(f"Password for ALL users (including Administrator), shown once, not saved: {password}")
 
-	try:
-		isolate.finalize(iso_plan)
-		frappe.clear_cache()
-		echo(report.format_plan(plan, dry_run=False))
-		echo("Report: " + report.write_json(plan, dry_run=False, profile=profile))
-	except Exception as e:
-		raise PostCommitError(str(e)) from e
+	# Each step is independent: one failure (say a read-only site folder) must not skip the others,
+	# above all the cache clear, or running workers keep serving the old rows.
+	steps = (
+		("config write (scheduler pause, mail mute)", lambda: isolate.finalize(iso_plan)),
+		("cache clear", frappe.clear_cache),
+		("report", lambda: echo(report.format_plan(plan, dry_run=False))),
+		("report file", lambda: echo("Report: " + report.write_json(plan, dry_run=False, profile=profile))),
+	)
+	failures = []
+	for label, step in steps:
+		try:
+			step()
+		except Exception as e:
+			failures.append(f"{label}: {e}")
+	if failures:
+		raise PostCommitError("; ".join(failures))
 	return plan
