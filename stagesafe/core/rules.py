@@ -29,8 +29,12 @@ class RulesError(Exception):
 	pass
 
 
-def load_rules(profile="default", path=None):
-	"""Return validated rules for a profile (or an explicit file path)."""
+def load_rules(profile="default", path=None, _allow_extends=True):
+	"""Return validated rules for a shipped profile, or for an explicit file path.
+
+	A rules file may say `extends: <profile>` to ADD to a shipped profile (lists are appended,
+	so the base protections are never dropped). Booleans override only when set explicitly.
+	"""
 	if path is None:
 		if not _PROFILE_RE.match(profile or ""):
 			raise RulesError(f"Invalid profile name: {profile!r}")
@@ -42,7 +46,36 @@ def load_rules(profile="default", path=None):
 		data = yaml.safe_load(path.read_text())
 	except yaml.YAMLError as e:
 		raise RulesError(f"Rules file is not valid YAML: {e}")
+
+	if isinstance(data, dict) and "extends" in data:
+		if not _allow_extends:
+			raise RulesError("'extends' is only allowed in your own rules file, not in a shipped profile.")
+		raw = dict(data)
+		base_name = raw.pop("extends")
+		if not isinstance(base_name, str) or not _PROFILE_RE.match(base_name):
+			raise RulesError(f"'extends' must be the name of a shipped profile, got {base_name!r}.")
+		base = load_rules(base_name, _allow_extends=False)
+		return _merge(base, validate_rules(raw), raw)
 	return validate_rules(data)
+
+
+def _merge(base, child, raw):
+	"""Append the child's lists to the base. A boolean changes only if the child set it."""
+	out = copy.deepcopy(base)
+	out["profile"] = child["profile"]
+	iso_raw = raw.get("isolate") or {}
+	scrub_raw = raw.get("scrub") or {}
+	for key in ("set_values", "secrets"):
+		out["isolate"][key] += child["isolate"][key]
+	for key in ("clear_rows", "deep_clear_rows"):
+		out["isolate"][key] += [d for d in child["isolate"][key] if d not in out["isolate"][key]]
+	for key in ("pause_scheduler", "mute_emails", "wipe_all_auth", "wipe_two_factor"):
+		if key in iso_raw:
+			out["isolate"][key] = child["isolate"][key]
+	out["scrub"]["mask"] += child["scrub"]["mask"]
+	if "reset_passwords" in scrub_raw:
+		out["scrub"]["reset_passwords"] = child["scrub"]["reset_passwords"]
+	return out
 
 
 def validate_rules(data):

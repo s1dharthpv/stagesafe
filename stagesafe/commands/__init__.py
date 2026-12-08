@@ -16,7 +16,19 @@ RESIDUAL = """Still NOT covered in this version (review before sharing this site
 @click.command("sanitize")
 @click.option("--dry-run", is_flag=True, help="Show the plan and change nothing.")
 @click.option("--yes-site", default=None, help="Confirm by passing the exact site name (for CI).")
-@click.option("--profile", default="default", show_default=True, help="Rules profile to use.")
+@click.option("--profile", default="default", show_default=True, help="Shipped rules profile to use.")
+@click.option(
+	"--rules",
+	"rules_file",
+	default=None,
+	type=click.Path(exists=True, dir_okay=False),
+	help="Your own rules file. Start it with `extends: default` to add to the default rules.",
+)
+@click.option(
+	"--strict",
+	is_flag=True,
+	help="Fail before changing anything if a rule targets a DocType or field missing on this site.",
+)
 @click.option(
 	"--user-password", default=None, help="Password to set for every user. Random if omitted (shown once)."
 )
@@ -29,13 +41,13 @@ RESIDUAL = """Still NOT covered in this version (review before sharing this site
 	help="Also clear history tables (Communication, Comment, Version, logs). Destructive.",
 )
 @pass_context
-def sanitize(context, dry_run, yes_site, profile, user_password, seed, deep):
+def sanitize(context, dry_run, yes_site, profile, rules_file, strict, user_password, seed, deep):
 	"""Make a restored copy of production safe to use as staging."""
 	site = get_site(context)
 	frappe.init(site)
 	try:
 		check_guard(site, frappe.get_site_config(), confirm=yes_site, prompt=click.prompt)
-		rules = load_rules(profile)
+		rules = load_rules(profile, path=rules_file)
 		if deep:
 			rules = apply_deep(rules)
 	except (GuardError, RulesError) as e:
@@ -49,7 +61,8 @@ def sanitize(context, dry_run, yes_site, profile, user_password, seed, deep):
 			user_password=user_password,
 			seed=seed,
 			echo=click.echo,
-			profile=profile,
+			strict=strict,
+			profile=rules_file or profile,
 		)
 		if not dry_run:
 			click.echo(RESIDUAL)

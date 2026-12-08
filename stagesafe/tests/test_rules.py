@@ -94,3 +94,70 @@ class TestRules(unittest.TestCase):
 		self.assertTrue(iso["wipe_all_auth"] and iso["wipe_two_factor"] and iso["mute_emails"])
 		set_values = {r["doctype"]: r["values"] for r in iso["set_values"]}
 		self.assertEqual(set_values["System Settings"], {"enable_two_factor_auth": 0})
+
+
+class TestRulesFile(unittest.TestCase):
+	"""A user's own rules file, optionally `extends: default`."""
+
+	def _load(self, text):
+		import tempfile
+		from pathlib import Path
+
+		with tempfile.TemporaryDirectory() as d:
+			path = Path(d) / "mine.yaml"
+			path.write_text(text)
+			return load_rules(path=path)
+
+	def test_extends_default_keeps_every_default_protection_and_adds_custom_field(self):
+		default = load_rules("default")
+		mine = self._load(
+			"extends: default\nscrub:\n  mask:\n    - doctype: Customer\n      fields: {my_custom_pan: digits}\n"
+		)
+		self.assertEqual(len(mine["isolate"]["secrets"]), len(default["isolate"]["secrets"]))
+		self.assertEqual(len(mine["scrub"]["mask"]), len(default["scrub"]["mask"]) + 1)
+		self.assertEqual(mine["scrub"]["mask"][-1]["doctype"], "Customer")
+		self.assertTrue(mine["isolate"]["wipe_all_auth"])  # not switched off by omission
+
+	def test_extends_boolean_changes_only_when_set_explicitly(self):
+		mine = self._load("extends: default\nisolate:\n  wipe_all_auth: false\n")
+		self.assertFalse(mine["isolate"]["wipe_all_auth"])
+		self.assertTrue(mine["isolate"]["wipe_two_factor"])
+		self.assertTrue(mine["isolate"]["mute_emails"])
+
+	def test_extends_lists_are_appended_without_duplicates(self):
+		mine = self._load("extends: default\nisolate:\n  clear_rows: [Email Queue, My Log]\n")
+		rows = mine["isolate"]["clear_rows"]
+		self.assertEqual(rows.count("Email Queue"), 1)
+		self.assertIn("My Log", rows)
+
+	def test_standalone_file_without_extends_is_validated_on_its_own(self):
+		mine = self._load("scrub:\n  mask:\n    - doctype: Customer\n      fields: {mobile_no: phone}\n")
+		self.assertEqual(len(mine["scrub"]["mask"]), 1)
+		self.assertEqual(mine["isolate"]["secrets"], [])
+
+	def test_extends_must_be_a_shipped_profile_name_not_a_path(self):
+		for bad in ("../default", "/etc/passwd", "a/b", "Default", 5, ""):
+			with self.assertRaises(RulesError):
+				self._load(f"extends: {bad!r}\n")
+
+	def test_unknown_profile_in_extends_fails(self):
+		with self.assertRaises(RulesError):
+			self._load("extends: nope\n")
+
+	def test_typos_in_your_own_file_still_fail_loudly(self):
+		with self.assertRaises(RulesError):
+			self._load(
+				"extends: default\nscrub:\n  mask:\n    - doctype: X\n      fields: {a: not_a_generator}\n"
+			)
+		with self.assertRaises(RulesError):
+			self._load("extends: default\nisolat: {}\n")
+
+	def test_shipped_profile_cannot_use_extends(self):
+		import tempfile
+		from pathlib import Path
+
+		with tempfile.TemporaryDirectory() as d:
+			p = Path(d) / "x.yaml"
+			p.write_text("extends: default\n")
+			with self.assertRaises(RulesError):
+				load_rules(path=p, _allow_extends=False)
