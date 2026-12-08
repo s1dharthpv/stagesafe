@@ -1,33 +1,75 @@
-### StageSafe
+# StageSafe
 
-Safely turn a cloned production site into a staging site
+Turn a restored production backup into a safe staging site with one command.
 
-### Installation
+Restoring prod onto staging leaves real personal data, working passwords and API keys, live integrations, a running scheduler and queued mail that can reach real customers. `bench sanitize` cuts the clone off from the outside world, removes secrets and masks personal data, then tells you what it did and what it did not cover.
 
-You can install this app using the [bench](https://github.com/frappe/bench) CLI:
+Frappe v15 and v16 on MariaDB. (Postgres is not supported: parts of it use raw SQL on `__Auth` and `tabSessions`.) Frappe core only; ERPNext, HRMS, India Compliance and payments DocTypes are handled when installed.
 
-```bash
-cd $PATH_TO_YOUR_BENCH
-bench get-app $URL_OF_THIS_REPO --branch mit
-bench install-app stagesafe
-```
-
-### Contributing
-
-This app uses `pre-commit` for code formatting and linting. Please [install pre-commit](https://pre-commit.com/#installation) and enable it for this repository:
+## Use
 
 ```bash
-cd apps/stagesafe
-pre-commit install
+# before restoring: stop the clone acting on restored data (recommended)
+bench --site staging.example.com set-config pause_scheduler 1
+
+bench --site staging.example.com restore <backup>
+
+bench --site staging.example.com sanitize --dry-run        # plan only, changes nothing
+bench --site staging.example.com sanitize --yes-site staging.example.com
+
+# once, on production, so it can never run there
+bench --site production.example.com sanitize-protect
 ```
 
-Pre-commit is configured to use the following tools for checking and formatting your code:
+The new password for every user (Administrator included) is printed once, before the report, and never saved.
 
-- ruff
-- eslint
-- prettier
-- pyupgrade
+| Option | What it does |
+|---|---|
+| `--dry-run` | Show the plan and change nothing. Needs no confirmation. |
+| `--yes-site NAME` | Confirm the target by name (for scripts). |
+| `--deep` | Also clear history tables: Communication, Comment, Version, Activity Log, Error Log, Deleted Document and similar. Destructive. |
+| `--rules FILE` | Your own rules. Start the file with `extends: default` to add to the shipped rules. A file without it is refused, and your rules cannot undo a shipped protection (for example re-enabling email). |
+| `--no-default-rules` | Allow a `--rules` file that does not extend the default, so none of the shipped protections apply. |
+| `--strict` | Fail before changing anything if a rule names a DocType or field missing on the site. |
+| `--user-password` | Password to set for every user. Random if omitted. |
+| `--seed` | Repeat the same fake values. Random if omitted. Keep it secret: with a known seed, low-entropy values such as phone numbers can be guessed back from the masked output. |
 
-### License
+## What a run does
 
-mit
+All database changes happen in one transaction with one commit.
+
+- Disables outbound integrations (email accounts, notifications, webhooks, auto repeat, social login, Google, LDAP) and clears the email queue.
+- Locks outbound mail twice (`suspend_email_queue` and `mute_emails`), so the queue will not send. Disabling email accounts alone is not enough, because Frappe can build an outgoing account from `site_config` mail settings. A user pressing Send Now (force send) bypasses the lock, but the queue is cleared, so there is nothing to send unless mail is queued afterwards.
+- Deletes every stored Password-field secret (every `__Auth` row except user login passwords), listed or not, and 2FA seeds. The report names the ones that were not in the rules. Secrets kept in ordinary text fields of custom apps are removed only if your rules list them.
+- Pauses the scheduler, clears restored sessions and the search index, resets every user's password. The search index must go: masking is a direct update that never re-indexes, so Frappe's search would otherwise still find the real names. Search finds nothing until documents are saved again.
+- Masks personal data in User, Contact, Address, Employee, Bank Account and (when installed) ERPNext leads, customers, suppliers and sales and purchase documents. The same real value always becomes the same fake value.
+
+## What it does not cover
+
+Read this before sharing a sanitized site.
+
+- `User.name` is the real email and is not renamed, so real emails remain in user links and `owner` and `modified_by` fields. Likewise document names of Contact, Address, Customer, Supplier and Employee can contain real names.
+- History tables unless you pass `--deep`.
+- Files and attachments, free-text fields and custom fields that are not in the rules, dates of birth, salary amounts, names typed into documents. `customer_name` and `supplier_name` are left alone, so for an individual they are a real person's name.
+- Every user shares one password, so do not expose the site to the internet.
+- The restored backup file is still on disk in the site's `private/backups` folder (and `private/files` if you restored files). Delete it.
+- Large sites: masking is row by row in one transaction and has only been tested on small data.
+
+## Safety guard
+
+`sanitize` works on exactly one site, and refuses unless that site's own `site_config.json` has `"stagesafe_allow": true` or you type the exact site name. A site with `stagesafe_block` (set by `sanitize-protect`) is always refused. The guard is open by default: nothing detects that a site looks like production, so run `sanitize-protect` on yours.
+
+If a step fails before the commit, everything is rolled back. If a step fails after it, the message says the changes are committed, names each step that failed, and gives the commands to finish by hand (then restart the bench processes so running workers drop their caches).
+
+## Development
+
+```bash
+bench --site test_site set-config allow_tests true
+bench --site test_site run-tests --app stagesafe
+```
+
+Database tests need Redis for the bench. They roll back and never commit. Install `pre-commit` and enable it (`pre-commit install`); CI runs ruff and Semgrep.
+
+## License
+
+MIT

@@ -1,0 +1,165 @@
+import click
+import frappe
+from frappe.commands import get_site, pass_context
+
+from stagesafe.core import runner
+from stagesafe.core.guard import GuardError, check_guard
+from stagesafe.core.rules import RulesError, apply_deep, load_rules
+
+
+def residual(deep):
+	"""What a run did NOT cover. Plain, so nobody mistakes a finished run for a fully safe site."""
+	lines = [
+		"Still NOT covered in this version (review before sharing this site):",
+		"  - Primary keys: User.name is the real email and stays as is, so real emails remain in user links and owner/modified_by fields.",
+		"  - Document names (Contact, Address, Customer, Supplier, Employee) can contain real names and are not renamed.",
+	]
+	if not deep:
+		lines.append(
+			"  - Communication, Comment, Version, Activity Log, Error Log and similar history still hold real data (use --deep to clear them)."
+		)
+	lines += [
+		"  - Files and attachments, free-text fields not in the rules, custom fields not in the rules, dates of birth, salary amounts.",
+		"  - Names typed into documents (customer_name on invoices and so on). customer_name, supplier_name and a lead's company_name are left alone; for an individual they are a real person's name.",
+		"  - Secrets in ordinary text fields of custom apps are removed only if your rules list them.",
+		"  - The restored backup is still on disk in the site's private/backups folder. Delete it.",
+		"  - Every user shares one password, so do not expose this site to the internet.",
+	]
+	return "\n".join(lines)
+
+
+def _require_one_site(context, command):
+	sites = getattr(context, "sites", None) or []
+	if len(sites) != 1:
+		raise click.ClickException(
+			f"{command} works on exactly one site, got {len(sites)}. Use --site <name>, not --site all."
+		)
+
+
+def _read_own_site_config():
+	"""The site's OWN site_config.json. A missing, corrupt or non-object file stops the run.
+
+	An empty/null file counts as no settings (not as 'use the merged config'), so an allow flag that
+	only exists in common_site_config.json can never be picked up through a broken site file.
+	"""
+	path = frappe.get_site_path("site_config.json")
+	try:
+		data = frappe.get_file_json(path)
+	except (OSError, ValueError) as e:
+		raise GuardError(f"{path} is missing or not valid JSON ({e}). Refusing to run.")
+	if data is None:
+		return {}
+	if not isinstance(data, dict):
+		raise GuardError(f"{path} must contain a JSON object. Refusing to run.")
+	return data
+
+
+@click.command("sanitize")
+@click.option("--dry-run", is_flag=True, help="Show the plan and change nothing.")
+@click.option("--yes-site", default=None, help="Confirm by passing the exact site name (for CI).")
+@click.option("--profile", default="default", show_default=True, help="Shipped rules profile to use.")
+@click.option(
+	"--rules",
+	"rules_file",
+	default=None,
+	type=click.Path(exists=True, dir_okay=False),
+	help="Your own rules file. Start it with `extends: default` to add to the default rules.",
+)
+@click.option(
+	"--no-default-rules",
+	"no_default_rules",
+	is_flag=True,
+	help="Allow a --rules file that does not extend the default rules (none of the shipped protections apply).",
+)
+@click.option(
+	"--strict",
+	is_flag=True,
+	help="Fail before changing anything if a rule targets a DocType or field missing on this site.",
+)
+@click.option(
+	"--user-password", default=None, help="Password to set for every user. Random if omitted (shown once)."
+)
+@click.option(
+	"--seed", default=None, help="Seed for fake values. Same seed gives the same output. Random if omitted."
+)
+@click.option(
+	"--deep",
+	is_flag=True,
+	help="Also clear history tables (Communication, Comment, Version, logs). Destructive.",
+)
+@pass_context
+def sanitize(
+	context, dry_run, yes_site, profile, rules_file, no_default_rules, strict, user_password, seed, deep
+):
+	"""Make a restored copy of production safe to use as staging."""
+	_require_one_site(context, "sanitize")
+	site = get_site(context)
+	frappe.init(site)
+	click.echo(f"Target site: {site}")
+	try:
+		own_conf = _read_own_site_config()
+		check_guard(
+			site,
+			frappe.get_site_config(),
+			confirm=yes_site,
+			prompt=click.prompt,
+			own_conf=own_conf,
+			read_only=dry_run,
+		)
+		rules = load_rules(profile, path=rules_file, allow_standalone=no_default_rules)
+		if deep:
+			if not rules["isolate"]["deep_clear_rows"]:
+				raise RulesError(
+					"--deep has nothing to clear: your rules have no isolate.deep_clear_rows. "
+					"Use `extends: default`, or list the history tables yourself."
+				)
+			rules = apply_deep(rules)
+	except (GuardError, RulesError) as e:
+		frappe.destroy()
+		raise click.ClickException(str(e))
+
+	frappe.connect()
+	try:
+		runner.run(
+			rules,
+			dry_run=dry_run,
+			user_password=user_password,
+			seed=seed,
+			echo=click.echo,
+			strict=strict,
+			profile=rules_file or profile,
+		)
+		if not dry_run:
+			click.echo(residual(deep))
+	except runner.PreCommitError as e:
+		raise click.ClickException(f"Failed before commit, rolled back, nothing was changed. ({e})")
+	except runner.PostCommitError as e:
+		raise click.ClickException(
+			"The database changes ARE committed, but these steps after the commit failed: "
+			f"{e}\n"
+			"Fix the cause (for example permissions on the site folder), then finish by hand: "
+			f"bench --site {site} set-config pause_scheduler 1 && "
+			f"bench --site {site} set-config mute_emails 1 && bench --site {site} clear-cache\n"
+			"Then restart the bench processes: running web and worker processes keep caches in memory."
+		)
+	finally:
+		frappe.destroy()
+
+
+@click.command("sanitize-protect")
+@pass_context
+def protect(context):
+	"""Mark a site as production, so `sanitize` can never run on it."""
+	from frappe.installer import update_site_config
+
+	_require_one_site(context, "sanitize-protect")
+	site = get_site(context)
+	frappe.init(site)
+	try:
+		update_site_config("stagesafe_block", 1)
+		click.echo(f"{site} is now protected: sanitize will refuse to run on it.")
+	finally:
+		frappe.destroy()
+
+
+commands = [sanitize, protect]

@@ -2,7 +2,7 @@ app_name = "stagesafe"
 app_title = "StageSafe"
 app_publisher = "Sidharth PV"
 app_description = "Safely turn a cloned production site into a staging site"
-app_email = "noreply@example.com"
+app_email = "sidharth.thamban@gmail.com"
 app_license = "mit"
 
 # Apps
@@ -278,4 +278,3 @@ app_license = "mit"
 # ------------
 # List of apps whose translatable strings should be excluded from this app's translations.
 # ignore_translatable_strings_from = []
-

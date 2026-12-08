@@ -1,0 +1,136 @@
+# Default profile. Any field or DocType not listed is left untouched.
+# DocTypes or fields that do not exist on the site (other Frappe version, app not installed)
+# are skipped and reported as warnings.
+# Source of the lists: docs/ISOLATE_TARGETS.md (read from installed source, 2026-12-08).
+profile: default
+isolate:
+  pause_scheduler: true
+  mute_emails: true        # site_config mute_emails = 1, a second lock on outbound email
+  wipe_all_auth: true      # delete EVERY __Auth secret except User passwords, listed or not
+  wipe_two_factor: true    # delete <user>_otpsecret seeds; 2FA is also switched off below
+  set_values:
+    - {doctype: Email Account, values: {enable_incoming: 0, enable_outgoing: 0}}
+    - {doctype: Notification, values: {enabled: 0}}
+    - {doctype: Webhook, values: {enabled: 0}}
+    - {doctype: Auto Repeat, values: {disabled: 1}}
+    - {doctype: Auto Email Report, values: {enabled: 0}}
+    - {doctype: Social Login Key, values: {enable_social_login: 0}}
+    - {doctype: Google Calendar, values: {enable: 0}}
+    - {doctype: Google Contacts, values: {enable: 0}}
+    - {doctype: Google Settings, values: {enable: 0}}
+    - {doctype: LDAP Settings, values: {enabled: 0}}
+    - {doctype: Push Notification Settings, values: {enable_push_notification_relay: 0}}
+    - {doctype: System Settings, values: {enable_two_factor_auth: 0}}
+  clear_rows:
+    - Email Queue
+    - Token Cache
+    - OAuth Bearer Token
+    - OAuth Authorization Code
+  # Only cleared with --deep: history tables that hold real names, emails and old values.
+  # Destructive, so opt in. DocTypes missing on a site are skipped.
+  deep_clear_rows:
+    - Communication
+    - Comment
+    - Version
+    - Activity Log
+    - Error Log
+    - Email Flag Queue
+    - Unhandled Email
+    - Integration Request
+    - Webhook Request Log
+    - Notification Log
+    - Route History
+    - Deleted Document      # full JSON of every deleted record
+    - Access Log
+    - Prepared Report
+    - Scheduled Job Log
+  secrets:
+    # Frappe core
+    - {doctype: Email Account, fields: [password, api_key, api_secret]}
+    - {doctype: Connected App, fields: [client_secret]}
+    - {doctype: OAuth Client, fields: [client_secret]}
+    - {doctype: Social Login Key, fields: [client_secret]}
+    - {doctype: Google Settings, fields: [client_id, client_secret, api_key]}
+    - {doctype: Google Calendar, fields: [refresh_token, authorization_code, next_sync_token]}
+    - {doctype: Google Contacts, fields: [refresh_token, authorization_code, next_sync_token]}
+    - {doctype: Google Drive, fields: [refresh_token]}
+    - {doctype: Dropbox Settings, fields: [app_secret_key, dropbox_refresh_token, dropbox_access_token]}
+    - {doctype: S3 Backup Settings, fields: [secret_access_key]}
+    - {doctype: LDAP Settings, fields: [password]}
+    - {doctype: Push Notification Settings, fields: [api_key, api_secret]}
+    - {doctype: Geolocation Settings, fields: [api_key]}
+    - {doctype: Webhook, fields: [webhook_secret]}
+    - {doctype: Slack Webhook URL, fields: [webhook_url]}
+    - {doctype: Website Settings, fields: [indexing_refresh_token, indexing_refresh_token_secret]}
+    - {doctype: User, fields: [api_key, api_secret, reset_password_key, new_password]}
+    - {doctype: Webhook Header, fields: [value]}        # often an Authorization header
+    - {doctype: SMS Settings, fields: [sms_gateway_url]} # often carries credentials in the URL
+    - {doctype: SMS Parameter, fields: [value]}
+    - {doctype: Flow Provider, fields: [api_key]}        # v16 only
+    - {doctype: Flow Model, fields: [api_key]}
+    - {doctype: Flow Settings, fields: [search_api_key]}
+    # ERPNext
+    - {doctype: Plaid Settings, fields: [plaid_client_id, plaid_secret]}
+    - {doctype: Bank, fields: [plaid_access_token]}
+    - {doctype: Bank Account, fields: [statement_password]}
+    - {doctype: Currency Exchange Settings, fields: [access_key]}
+    - {doctype: Video Settings, fields: [api_key]}
+    - {doctype: Appointment, fields: [verification_token]}
+    # India Compliance
+    - {doctype: GST Settings, fields: [api_secret]}
+    - {doctype: GST Credential, fields: [password, auth_token]}
+    - {doctype: GSTR Action, fields: [token]}
+    # Payments app
+    - {doctype: Razorpay Settings, fields: [api_key, api_secret]}
+    - {doctype: Stripe Settings, fields: [secret_key]}
+    - {doctype: PayPal Settings, fields: [api_password]}
+    - {doctype: Paytm Settings, fields: [merchant_key]}
+    - {doctype: Paymob Settings, fields: [api_key, public_key, hmac, token, secret_key]}
+    - {doctype: Braintree Settings, fields: [private_key]}
+    - {doctype: GoCardless Settings, fields: [access_token, webhooks_secret]}
+    - {doctype: Mpesa Settings, fields: [consumer_secret, online_passkey]}
+scrub:
+  reset_passwords: true   # every user including Administrator, except Guest
+  clear_sessions: true    # restored prod sessions would otherwise outlive the password reset
+  clear_search_index: true  # masking is raw SQL and never re-indexes: the original text stays searchable
+  mask:
+    # Primary keys are not changed: User.name is the email, so User.email is not masked (see DESIGN.md).
+    - doctype: User
+      fields: {first_name: first_name, middle_name: blank, last_name: last_name, full_name: name, username: handle, phone: phone, mobile_no: phone, location: blank, bio: blank, last_ip: blank}
+    - doctype: User Social Login
+      fields: {userid: handle}
+    - doctype: Contact
+      fields: {first_name: first_name, middle_name: blank, last_name: last_name, full_name: name, email_id: email, phone: phone, mobile_no: phone}
+    - doctype: Contact Email
+      fields: {email_id: email}
+    - doctype: Contact Phone
+      fields: {phone: phone}
+    - doctype: Address
+      fields: {address_line1: address_line, address_line2: blank, pincode: digits, phone: phone, email_id: email}
+    - doctype: Employee
+      fields: {first_name: first_name, middle_name: blank, last_name: last_name, employee_name: name, cell_number: phone, emergency_phone_number: phone, prefered_email: email, company_email: email, personal_email: email, permanent_address: address_line, current_address: address_line, bank_ac_no: digits, iban: digits, passport_number: digits}
+    - doctype: Bank Account
+      fields: {account_name: name, iban: digits, bank_account_no: digits}
+    # ERPNext: contact data copied onto parties and documents. Absent on sites without ERPNext (skipped).
+    - doctype: Lead
+      fields: {first_name: first_name, middle_name: blank, last_name: last_name, lead_name: name, email_id: email, phone: phone, mobile_no: phone, whatsapp_no: phone}
+    - doctype: Customer
+      fields: {first_name: first_name, last_name: last_name, email_id: email, mobile_no: phone, primary_address: text}
+    - doctype: Supplier
+      fields: {email_id: email, mobile_no: phone, primary_address: text}
+    - doctype: Opportunity
+      fields: {contact_display: name, contact_email: email, contact_mobile: phone, phone: phone, address_display: text}
+    - doctype: Quotation
+      fields: {contact_display: name, contact_email: email, contact_mobile: phone, address_display: text, shipping_address: text}
+    - doctype: Sales Order
+      fields: {contact_display: name, contact_email: email, contact_mobile: phone, contact_phone: phone, address_display: text, shipping_address: text, dispatch_address: text}
+    - doctype: Sales Invoice
+      fields: {contact_display: name, contact_email: email, contact_mobile: phone, address_display: text, shipping_address: text, dispatch_address: text}
+    - doctype: Delivery Note
+      fields: {contact_display: name, contact_email: email, contact_mobile: phone, address_display: text, shipping_address: text, dispatch_address: text}
+    - doctype: Purchase Order
+      fields: {contact_display: name, contact_email: email, contact_mobile: phone, address_display: text}
+    - doctype: Purchase Invoice
+      fields: {contact_display: name, contact_email: email, contact_mobile: phone, address_display: text}
+    - doctype: Purchase Receipt
+      fields: {contact_display: name, contact_email: email, contact_mobile: phone, address_display: text}
