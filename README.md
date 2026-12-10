@@ -72,6 +72,16 @@ Time grows in line with row count and memory stays flat, because rows are read a
 
 Earlier versions did one UPDATE per row and stopped at about 100,000 rows: Frappe refuses a transaction above 200,000 write statements (`max_writes_per_transaction`). That run failed cleanly and changed nothing. All users now share one stored password hash instead of 1 hash per user, which is the same password for everyone as before.
 
+## Check what is left: `sanitize-scan`
+
+```
+bench --site staging.example.com sanitize-scan
+```
+
+Read-only. It lists the text columns that still look like they hold email addresses or numbers of 10 or more digits, with counts of rows, never the values. StageSafe's own fake emails (`@example.invalid`) and columns the rules already mask or wipe are skipped. By default it looks at the first 20,000 rows of each table (`--sample 0` for all rows, `--table tabX` for one table, `--top N` for a longer list). A run of 2 s on 293 tables with 20,000 rows each is typical.
+
+Use it after `sanitize` to find free text the rules do not know about. It finds the shape of data, not names, and numbers include many ids and amounts, so read each hit before acting on it. "Nothing found" does not prove a site is clean.
+
 ## For app developers: declare your own fields
 
 An app can say which of its fields hold personal data, in its `hooks.py`, in the same shape as a `mask` entry in a rules file:

@@ -268,6 +268,38 @@ class TestLiveSiteCli(unittest.TestCase):
 		run.assert_called_once()
 
 
+class TestScanCli(unittest.TestCase):
+	def _invoke(self, args, sites=("stg.local",)):
+		fake = mock.MagicMock()
+		fake.get_hooks.return_value = []
+		with (
+			mock.patch.object(cmd, "frappe", fake),
+			mock.patch.object(cmd.scan, "text_columns", return_value={"tabA": ["x"], "tabB": ["y"]}),
+			mock.patch.object(cmd.scan, "scan", return_value=[("tabA", "x", 4, 0, 10)]) as scan_mock,
+		):
+			result = CliRunner().invoke(cmd.scan_command, args, obj=ctx(sites))
+		return result, fake, scan_mock
+
+	def test_it_prints_the_report_and_changes_nothing(self):
+		result, fake, scan_mock = self._invoke([])
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertIn("tabA.x: 4 email-like", result.output)
+		self.assertIn("Scanned 2 table(s)", result.output)
+		fake.db.commit.assert_not_called()
+		self.assertEqual(scan_mock.call_args.kwargs["sample"], 20000)
+
+	def test_options_are_passed_through(self):
+		_, _, scan_mock = self._invoke(["--sample", "0", "--table", "tabA"])
+		self.assertEqual(scan_mock.call_args.kwargs["sample"], 0)
+		self.assertEqual(scan_mock.call_args.kwargs["only"], {"tabA"})
+
+	def test_more_than_one_site_is_refused(self):
+		result, fake, _ = self._invoke([], sites=("a.local", "b.local"))
+		self.assertNotEqual(result.exit_code, 0)
+		self.assertIn("exactly one site", result.output)
+		fake.connect.assert_not_called()
+
+
 class TestAppHooksCli(unittest.TestCase):
 	def setUp(self):
 		self.ENTRY = {"doctype": "Acme Client", "fields": {"contact_phone": "phone"}}

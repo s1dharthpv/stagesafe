@@ -2,7 +2,7 @@ import click
 import frappe
 from frappe.commands import get_site, pass_context
 
-from stagesafe.core import runner
+from stagesafe.core import runner, scan
 from stagesafe.core.backups import backup_files, delete_backup_files
 from stagesafe.core.guard import GuardError, check_guard, check_live, live_window_minutes
 from stagesafe.core.rules import RulesError, apply_deep, load_rules, merge_app_hooks
@@ -275,4 +275,44 @@ def protect(context):
 		frappe.destroy()
 
 
-commands = [sanitize, protect]
+@click.command("sanitize-scan")
+@click.option(
+	"--sample",
+	default=20000,
+	show_default=True,
+	type=click.IntRange(min=0),
+	help="Rows to look at in each table (the first ones). 0 means all rows.",
+)
+@click.option(
+	"--top", default=30, show_default=True, type=click.IntRange(min=1), help="How many columns to list."
+)
+@click.option("--table", "tables", multiple=True, help="Only this table (like tabContact). Repeat for more.")
+@pass_context
+def scan_command(context, sample, top, tables):
+	"""Read-only: list text columns that still look like they hold emails or phone numbers.
+
+	Counts only, never the values. Columns that the rules already mask or wipe are skipped.
+	"""
+	_require_one_site(context, "sanitize-scan")
+	site = get_site(context)
+	frappe.init(site)
+	frappe.connect()
+	try:
+		rules = _add_app_hooks(load_rules("default"))
+		columns = scan.text_columns(frappe.db)
+		only = set(tables) or None
+		findings = scan.scan(
+			frappe.db,
+			columns,
+			skip=scan.masked_columns(rules),
+			sample=sample,
+			only=only,
+			on_error=lambda t, e: click.echo(f"Could not scan {t}: {e}"),
+		)
+		count = len([t for t in columns if not only or t in only])
+		click.echo(scan.format_report(findings, count, sample, top=top))
+	finally:
+		frappe.destroy()
+
+
+commands = [sanitize, protect, scan_command]
