@@ -56,7 +56,7 @@ Read this before sharing a sanitized site.
 - Files and attachments, free-text fields and custom fields that are not in the rules, dates of birth, salary amounts, names typed into documents. `customer_name` and `supplier_name` are left alone, so for an individual they are a real person's name.
 - With the default `--password-mode shared`, every user shares one password, so do not expose the site to the internet.
 - The restored backup file is still on disk in the site's `private/backups` folder (and `private/files` if you restored files). The run lists the backup files and `--delete-backups` removes them; `private/files` you must clear yourself.
-- Very large sites: masking runs in one transaction, so a failure rolls back everything. Measured on a generated Frappe-only site (see Performance below). Not measured: ERPNext-sized data (invoices, ledger entries), `--deep` on huge history tables, or MariaDB tuned differently from a default install.
+- Very large sites: masking runs in one transaction, so a failure rolls back everything. Measured on generated Frappe-only and ERPNext sites (see Performance below). Not measured: `--deep` on huge history tables, a failure and rollback at 1M rows, real customer data, or MariaDB tuned differently from a default install.
 
 ## Performance
 
@@ -68,7 +68,14 @@ Measured 2026-12-10 on a 10 core, 15 GB laptop, Frappe v16, default MariaDB, wit
 | 100,000 | 86 s | 112 MB |
 | 1,000,000 | 13.7 min | 124 MB |
 
-Time grows in line with row count and memory stays flat, because rows are read and written in chunks of 1,000. Your numbers will differ with your hardware, database settings and which doctypes are big. Run `--dry-run` first, then a real run on a copy.
+ERPNext shaped data, same machine: N Customers, N Sales Invoices (with the personal fields the default rules mask), 2N Sales Invoice Items and 2N GL Entries. The ledger rows are not masked, so they only add size.
+
+| N | Rows in those tables | Time | Peak memory |
+|---|---|---|---|
+| 100,000 | 600,000 | 113 s | 94 MB |
+| 1,000,000 | 6,000,000 | 18.3 min | 93 MB |
+
+After the 1M run no real value was left in the masked Customer or Sales Invoice fields. Time grows in line with row count and memory stays flat, because rows are read and written in chunks of 1,000. Your numbers will differ with your hardware, database settings and which doctypes are big. Run `--dry-run` first, then a real run on a copy.
 
 Earlier versions did one UPDATE per row and stopped at about 100,000 rows: Frappe refuses a transaction above 200,000 write statements (`max_writes_per_transaction`). That run failed cleanly and changed nothing. All users now share one stored password hash instead of 1 hash per user, which is the same password for everyone as before.
 
