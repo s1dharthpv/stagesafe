@@ -28,6 +28,7 @@ The new password for every user (Administrator included) is printed once, before
 | `--dry-run` | Show the plan and change nothing. Needs no confirmation. |
 | `--yes-site NAME` | Confirm the target by name (for scripts). |
 | `--deep` | Also clear history tables: Communication, Comment, Version, Activity Log, Error Log, Deleted Document and similar. Destructive. |
+| `--delete-backups` | After a successful run, delete the files directly inside this site's `private/backups` folder. They hold the real data. Never touches `private/files`, subfolders or symlinks. Off by default; with `--dry-run` it only lists the files. |
 | `--rules FILE` | Your own rules. Start the file with `extends: default` to add to the shipped rules. A file without it is refused, and your rules cannot undo a shipped protection (for example re-enabling email). |
 | `--no-default-rules` | Allow a `--rules` file that does not extend the default, so none of the shipped protections apply. |
 | `--strict` | Fail before changing anything if a rule names a DocType or field missing on the site. |
@@ -52,7 +53,7 @@ Read this before sharing a sanitized site.
 - History tables unless you pass `--deep`.
 - Files and attachments, free-text fields and custom fields that are not in the rules, dates of birth, salary amounts, names typed into documents. `customer_name` and `supplier_name` are left alone, so for an individual they are a real person's name.
 - Every user shares one password, so do not expose the site to the internet.
-- The restored backup file is still on disk in the site's `private/backups` folder (and `private/files` if you restored files). Delete it.
+- The restored backup file is still on disk in the site's `private/backups` folder (and `private/files` if you restored files). The run lists the backup files and `--delete-backups` removes them; `private/files` you must clear yourself.
 - Very large sites: masking runs in one transaction, so a failure rolls back everything. Measured on a generated Frappe-only site (see Performance below). Not measured: ERPNext-sized data (invoices, ledger entries), `--deep` on huge history tables, or MariaDB tuned differently from a default install.
 
 ## Performance

@@ -161,6 +161,7 @@ class TestSanitizeCli(unittest.TestCase):
 			self.assertIn("one password", text)
 			self.assertIn("Document names", text)
 			self.assertIn("private/backups", text)
+			self.assertIn("--delete-backups", text)
 			self.assertIn("ordinary text fields", text)
 			self.assertIn("customer_name", text)
 			self.assertIn("real person", text)
@@ -265,6 +266,54 @@ class TestLiveSiteCli(unittest.TestCase):
 		self.assertEqual(result.exit_code, 0, result.output)
 		self.assertIn("could not check", result.output)
 		run.assert_called_once()
+
+
+class TestBackupsCli(unittest.TestCase):
+	"""--delete-backups removes backup files only after a successful, committed run."""
+
+	def _run(self, args, files=("/x/private/backups/a.sql.gz",), run_error=None):
+		fake = mock.MagicMock()
+		fake.get_file_json.return_value = {}
+		fake.get_site_config.return_value = {}
+		fake.get_site_path.return_value = "/x"
+		with (
+			mock.patch.object(cmd, "frappe", fake),
+			mock.patch.object(cmd, "backup_files", return_value=list(files)),
+			mock.patch.object(cmd, "delete_backup_files", return_value=(list(files), [])) as delete,
+			mock.patch.object(cmd.runner, "run", side_effect=run_error),
+		):
+			result = CliRunner().invoke(cmd.sanitize, args, obj=ctx(["stg.local"]))
+		return result, delete
+
+	def test_default_run_only_reports_the_files_and_deletes_nothing(self):
+		result, delete = self._run(["--yes-site", "stg.local"])
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertIn("1 backup file(s) still hold the real data", result.output)
+		delete.assert_not_called()
+
+	def test_flag_deletes_after_a_successful_run(self):
+		result, delete = self._run(["--yes-site", "stg.local", "--delete-backups"])
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertIn("Deleted 1 backup file(s)", result.output)
+		delete.assert_called_once()
+
+	def test_a_failed_run_never_deletes_anything(self):
+		result, delete = self._run(
+			["--yes-site", "stg.local", "--delete-backups"], run_error=cmd.runner.PreCommitError("boom")
+		)
+		self.assertNotEqual(result.exit_code, 0)
+		delete.assert_not_called()
+
+	def test_dry_run_with_the_flag_only_says_what_it_would_do(self):
+		result, delete = self._run(["--dry-run", "--delete-backups"])
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertIn("would delete", result.output)
+		delete.assert_not_called()
+
+	def test_no_backup_files_prints_nothing_extra(self):
+		result, delete = self._run(["--yes-site", "stg.local", "--delete-backups"], files=())
+		self.assertNotIn("backup file(s)", result.output)
+		delete.assert_not_called()
 
 
 class TestSessionProbe(unittest.TestCase):

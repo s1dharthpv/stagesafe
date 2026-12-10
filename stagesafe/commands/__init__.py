@@ -3,6 +3,7 @@ import frappe
 from frappe.commands import get_site, pass_context
 
 from stagesafe.core import runner
+from stagesafe.core.backups import backup_files, delete_backup_files
 from stagesafe.core.guard import GuardError, check_guard, check_live, live_window_minutes
 from stagesafe.core.rules import RulesError, apply_deep, load_rules
 
@@ -22,10 +23,32 @@ def residual(deep):
 		"  - Files and attachments, free-text fields not in the rules, custom fields not in the rules, dates of birth, salary amounts.",
 		"  - Names typed into documents (customer_name on invoices and so on). customer_name, supplier_name and a lead's company_name are left alone; for an individual they are a real person's name.",
 		"  - Secrets in ordinary text fields of custom apps are removed only if your rules list them.",
-		"  - The restored backup is still on disk in the site's private/backups folder. Delete it.",
+		"  - The restored backup is still on disk in the site's private/backups folder (use --delete-backups), and private/files if you restored files.",
 		"  - Every user shares one password, so do not expose this site to the internet.",
 	]
 	return "\n".join(lines)
+
+
+def _report_backups(delete, dry_run):
+	"""Say what backup files sit on disk, and delete them only when asked. Runs after the commit."""
+	site_path = frappe.get_site_path()
+	files = backup_files(site_path)
+	if not files:
+		return
+	if dry_run:
+		verb = "would delete" if delete else "would stay on disk (use --delete-backups to remove them)"
+		click.echo(f"Backup files in {site_path}/private/backups: {len(files)} file(s) {verb}.")
+		return
+	if not delete:
+		click.echo(
+			f"{len(files)} backup file(s) still hold the real data in {site_path}/private/backups. "
+			"Delete them yourself, or run again with --delete-backups."
+		)
+		return
+	deleted, failed = delete_backup_files(site_path)
+	click.echo(f"Deleted {len(deleted)} backup file(s) from {site_path}/private/backups.")
+	for path, err in failed:
+		click.echo(f"Could not delete {path}: {err}")
 
 
 def _require_one_site(context, command):
@@ -90,6 +113,11 @@ def _live_check(site, window, allow_live, dry_run):
 	is_flag=True,
 	help="Run even though a session was active recently (a fresh clone someone already logged into).",
 )
+@click.option(
+	"--delete-backups",
+	is_flag=True,
+	help="After a successful run, delete the files in this site's private/backups folder (they hold the real data).",
+)
 @click.option("--profile", default="default", show_default=True, help="Shipped rules profile to use.")
 @click.option(
 	"--rules",
@@ -126,6 +154,7 @@ def sanitize(
 	dry_run,
 	yes_site,
 	allow_live,
+	delete_backups,
 	profile,
 	rules_file,
 	no_default_rules,
@@ -176,6 +205,7 @@ def sanitize(
 		)
 		if not dry_run:
 			click.echo(residual(deep))
+		_report_backups(delete_backups, dry_run)
 	except GuardError as e:
 		raise click.ClickException(str(e))
 	except runner.PreCommitError as e:
