@@ -268,6 +268,23 @@ class TestLiveSiteCli(unittest.TestCase):
 		run.assert_called_once()
 
 
+class TestPasswordModeCli(unittest.TestCase):
+	def test_mode_is_passed_to_the_runner(self):
+		_, _, run, _ = invoke(["--yes-site", "stg.local", "--password-mode", "per-user"])
+		self.assertEqual(run.call_args.kwargs["password_mode"], "per-user")
+		_, _, run2, _ = invoke(["--yes-site", "stg.local"])
+		self.assertEqual(run2.call_args.kwargs["password_mode"], "shared")
+
+	def test_user_password_cannot_be_combined_with_per_user_mode(self):
+		result, fake, run, _ = invoke(
+			["--yes-site", "stg.local", "--password-mode", "per-user", "--user-password", "Pw!1234567890"]
+		)
+		self.assertNotEqual(result.exit_code, 0)
+		self.assertIn("cannot be used with --password-mode per-user", result.output)
+		fake.init.assert_not_called()
+		run.assert_not_called()
+
+
 class TestBackupsCli(unittest.TestCase):
 	"""--delete-backups removes backup files only after a successful, committed run."""
 

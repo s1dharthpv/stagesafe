@@ -24,7 +24,7 @@ def residual(deep):
 		"  - Names typed into documents (customer_name on invoices and so on). customer_name, supplier_name and a lead's company_name are left alone; for an individual they are a real person's name.",
 		"  - Secrets in ordinary text fields of custom apps are removed only if your rules list them.",
 		"  - The restored backup is still on disk in the site's private/backups folder (use --delete-backups), and private/files if you restored files.",
-		"  - Every user shares one password, so do not expose this site to the internet.",
+		"  - With the default --password-mode shared, every user shares one password, so do not expose this site to the internet.",
 	]
 	return "\n".join(lines)
 
@@ -114,6 +114,13 @@ def _live_check(site, window, allow_live, dry_run):
 	help="Run even though a session was active recently (a fresh clone someone already logged into).",
 )
 @click.option(
+	"--password-mode",
+	type=click.Choice(["shared", "per-user"]),
+	default="shared",
+	show_default=True,
+	help="shared: one password for every user, printed once. per-user: a different random password per user, saved to a private file.",
+)
+@click.option(
 	"--delete-backups",
 	is_flag=True,
 	help="After a successful run, delete the files in this site's private/backups folder (they hold the real data).",
@@ -155,6 +162,7 @@ def sanitize(
 	yes_site,
 	allow_live,
 	delete_backups,
+	password_mode,
 	profile,
 	rules_file,
 	no_default_rules,
@@ -165,6 +173,10 @@ def sanitize(
 ):
 	"""Make a restored copy of production safe to use as staging."""
 	_require_one_site(context, "sanitize")
+	if password_mode == "per-user" and user_password:
+		raise click.UsageError(
+			"--user-password sets one password for everyone: it cannot be used with --password-mode per-user."
+		)
 	site = get_site(context)
 	frappe.init(site)
 	click.echo(f"Target site: {site}")
@@ -202,6 +214,7 @@ def sanitize(
 			echo=click.echo,
 			strict=strict,
 			profile=rules_file or profile,
+			password_mode=password_mode,
 		)
 		if not dry_run:
 			click.echo(residual(deep))

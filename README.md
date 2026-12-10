@@ -21,7 +21,7 @@ bench --site staging.example.com sanitize --yes-site staging.example.com
 bench --site production.example.com sanitize-protect
 ```
 
-The new password for every user (Administrator included) is printed once, before the report, and never saved.
+By default the new password for every user (Administrator included) is printed once, before the report, and never saved. With `--password-mode per-user` each user has their own password, saved to a private file instead.
 
 | Option | What it does |
 |---|---|
@@ -33,6 +33,7 @@ The new password for every user (Administrator included) is printed once, before
 | `--no-default-rules` | Allow a `--rules` file that does not extend the default, so none of the shipped protections apply. |
 | `--strict` | Fail before changing anything if a rule names a DocType or field missing on the site. |
 | `--user-password` | Password to set for every user. Random if omitted. |
+| `--password-mode per-user` | Give every user a different random password instead of one shared one. They are written to `private/stagesafe-passwords-<time>.csv` (readable only by you), not printed. The file is written before the commit, so a run that cannot save it changes nothing. Takes about 12 ms per user longer. Cannot be combined with `--user-password`. Delete the file when you are done. |
 | `--seed` | Repeat the same fake values. Random if omitted. Keep it secret: with a known seed, low-entropy values such as phone numbers can be guessed back from the masked output. |
 
 ## What a run does
@@ -52,7 +53,7 @@ Read this before sharing a sanitized site.
 - `User.name` is the real email and is not renamed, so real emails remain in user links and `owner` and `modified_by` fields. Likewise document names of Contact, Address, Customer, Supplier and Employee can contain real names.
 - History tables unless you pass `--deep`.
 - Files and attachments, free-text fields and custom fields that are not in the rules, dates of birth, salary amounts, names typed into documents. `customer_name` and `supplier_name` are left alone, so for an individual they are a real person's name.
-- Every user shares one password, so do not expose the site to the internet.
+- With the default `--password-mode shared`, every user shares one password, so do not expose the site to the internet.
 - The restored backup file is still on disk in the site's `private/backups` folder (and `private/files` if you restored files). The run lists the backup files and `--delete-backups` removes them; `private/files` you must clear yourself.
 - Very large sites: masking runs in one transaction, so a failure rolls back everything. Measured on a generated Frappe-only site (see Performance below). Not measured: ERPNext-sized data (invoices, ledger entries), `--deep` on huge history tables, or MariaDB tuned differently from a default install.
 

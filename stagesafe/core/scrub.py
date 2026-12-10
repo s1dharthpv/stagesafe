@@ -150,8 +150,12 @@ def build_plan(rules):
 	return plan
 
 
-def apply_plan(plan, salt, password):
-	"""Execute the scrub plan. Does not commit."""
+def apply_plan(plan, salt, password, credentials=None):
+	"""Execute the scrub plan. Does not commit.
+
+	credentials: pass a list to give each user a different random password; (user, password) pairs
+	are appended to it. Leave it None for one shared password.
+	"""
 	for a in plan:
 		if a.kind == "mask":
 			taken = _taken_values(a.doctype, a.field) if a.unique and a.value != "blank" else set()
@@ -172,23 +176,35 @@ def apply_plan(plan, salt, password):
 		elif a.kind == "clear_search_index":
 			frappe.db.delete("__global_search")  # Frappe's own reset() does exactly this
 		elif a.kind == "reset_passwords":
-			_reset_passwords(password)
+			_reset_passwords(password, credentials)
 
 
-def _reset_passwords(password):
-	"""Give every user (Administrator included, Guest excluded) the same new password.
+def _reset_passwords(password, credentials=None):
+	"""Give every user (Administrator included, Guest excluded) a new password.
 
-	Hashing is slow on purpose (about 12 ms each), so the hash is made once and reused: every user
-	gets the same password anyway. Written like frappe.utils.password.update_password, in chunks.
+	Shared (default): hashing is slow on purpose (about 12 ms each), so the hash is made once and reused;
+	every user gets the same password. Per user (credentials is a list): each user gets their own random
+	password and hash, so it costs about 12 ms per user. Written like frappe.utils.password.update_password,
+	in chunks.
 	"""
+	import secrets
+
 	from frappe.utils.password import passlibctx
 
-	hashed = passlibctx.hash(password)
+	shared_hash = None if credentials is not None else passlibctx.hash(password)
 	users = frappe.get_all("User", filters={"name": ["!=", "Guest"]}, pluck="name")
 	for i in range(0, len(users), CHUNK):
 		part = users[i : i + CHUNK]
+		hashes = []
+		for user in part:
+			if credentials is None:
+				hashes.append(shared_hash)
+			else:
+				pwd = secrets.token_urlsafe(12)
+				credentials.append((user, pwd))
+				hashes.append(passlibctx.hash(pwd))
 		marks = ", ".join(["(%s, %s, 'password', %s, 0)"] * len(part))
-		values = [x for u in part for x in ("User", u, hashed)]
+		values = [x for user, h in zip(part, hashes, strict=True) for x in ("User", user, h)]
 		frappe.db.sql(
 			f"insert into `__Auth` (`doctype`, `name`, `fieldname`, `password`, `encrypted`) values {marks} "
 			"on duplicate key update `password` = values(`password`), `encrypted` = 0",

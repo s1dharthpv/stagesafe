@@ -79,6 +79,32 @@ class TestScrubInChunks(IntegrationTestCase):
 			scrub._write_chunk("Contact`; drop table x; --", "first_name", [("a", "b")])
 
 
+class TestPerUserPasswords(IntegrationTestCase):
+	def test_each_user_gets_their_own_password_that_works(self):
+		for n in ("one", "two"):
+			frappe.get_doc({"doctype": "User", "email": f"ss-{n}@example.com", "first_name": n}).insert(
+				ignore_permissions=True
+			)
+		creds = []
+		scrub.apply_plan(scrub.build_plan(rules(reset_passwords=True)), "salt", "unused", credentials=creds)
+		by_user = dict(creds)
+		self.assertNotIn("Guest", by_user)
+		self.assertIn("Administrator", by_user)
+		self.assertEqual(len(set(by_user.values())), len(by_user))  # all different
+		for user in ("ss-one@example.com", "ss-two@example.com", "Administrator"):
+			self.assertEqual(check_password(user, by_user[user]), user)
+		with self.assertRaises(frappe.AuthenticationError):
+			check_password("ss-one@example.com", by_user["ss-two@example.com"])  # not each other's
+
+	def test_the_stored_hashes_differ_between_users(self):
+		creds = []
+		scrub.apply_plan(scrub.build_plan(rules(reset_passwords=True)), "salt", "unused", credentials=creds)
+		hashes = frappe.db.sql(
+			"select count(distinct password) from __Auth where doctype='User' and fieldname='password'"
+		)[0][0]
+		self.assertEqual(hashes, len(creds))
+
+
 class TestScrub(IntegrationTestCase):
 	def test_mask_changes_listed_fields_only_and_hides_originals(self):
 		c = make_contact("Alice", "alice@realcompany.com")
