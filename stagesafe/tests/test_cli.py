@@ -268,6 +268,50 @@ class TestLiveSiteCli(unittest.TestCase):
 		run.assert_called_once()
 
 
+class TestAppHooksCli(unittest.TestCase):
+	def setUp(self):
+		self.ENTRY = {"doctype": "Acme Client", "fields": {"contact_phone": "phone"}}
+
+	def _run(self, args, entries):
+		fake = mock.MagicMock()
+		fake.get_file_json.return_value = {}
+		fake.get_site_config.return_value = {}
+		fake.get_hooks.return_value = entries
+		with mock.patch.object(cmd, "frappe", fake), mock.patch.object(cmd.runner, "run") as run:
+			result = CliRunner().invoke(cmd.sanitize, args, obj=ctx(["stg.local"]))
+		return result, run
+
+	def _masked(self, run):
+		return {m["doctype"] for m in run.call_args.args[0]["scrub"]["mask"]}
+
+	def test_app_fields_are_added_to_the_rules_and_announced(self):
+		result, run = self._run(["--yes-site", "stg.local"], [self.ENTRY])
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertIn("Installed apps declare 1 more field(s)", result.output)
+		self.assertIn("Acme Client", self._masked(run))
+
+	def test_no_app_hooks_flag_ignores_them(self):
+		result, run = self._run(["--yes-site", "stg.local", "--no-app-hooks"], [self.ENTRY])
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertNotIn("Acme Client", self._masked(run))
+		self.assertNotIn("Installed apps declare", result.output)
+
+	def test_no_hooks_declared_says_nothing(self):
+		result, _ = self._run(["--yes-site", "stg.local"], [])
+		self.assertNotIn("Installed apps declare", result.output)
+
+	def test_a_malformed_hook_stops_the_run_before_anything_is_changed(self):
+		bad = {"doctype": "Acme Client", "fields": {"contact_phone": "nope"}}
+		result, run = self._run(["--yes-site", "stg.local"], [bad])
+		self.assertNotEqual(result.exit_code, 0)
+		self.assertIn("sanitize_fields hook entry 1 is invalid", result.output)
+		run.assert_not_called()
+
+	def test_the_dry_run_shows_app_fields_too(self):
+		_, run = self._run(["--dry-run"], [self.ENTRY])
+		self.assertIn("Acme Client", self._masked(run))
+
+
 class TestPasswordModeCli(unittest.TestCase):
 	def test_mode_is_passed_to_the_runner(self):
 		_, _, run, _ = invoke(["--yes-site", "stg.local", "--password-mode", "per-user"])

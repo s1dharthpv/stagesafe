@@ -133,6 +133,37 @@ def validate_rules(data):
 	return out
 
 
+def merge_app_hooks(rules, entries):
+	"""Add the mask entries that installed apps declare in their hooks.py (`sanitize_fields`).
+
+	Each entry has the same shape as a rules-file mask entry: {"doctype": ..., "fields": {field: generator}}.
+	Returns (new_rules, added, skipped): `added` counts the field rules taken, `skipped` lists
+	"Doctype.field" already covered by your rules (your rules always win). A malformed entry raises
+	RulesError, because an app that thinks its field is masked when it is not is worse than a stopped run.
+	"""
+	if not isinstance(entries, list):
+		raise RulesError("sanitize_fields must be a list of {doctype, fields} entries.")
+	out = copy.deepcopy(rules)
+	have = {(m["doctype"], f) for m in out["scrub"]["mask"] for f in m["fields"]}
+	added, skipped = 0, []
+	for i, raw in enumerate(entries, 1):
+		try:
+			entry = _mask(raw)
+		except RulesError as e:
+			raise RulesError(f"sanitize_fields hook entry {i} is invalid: {e}") from e
+		fresh = {}
+		for field, generator in entry["fields"].items():
+			if (entry["doctype"], field) in have:
+				skipped.append(f"{entry['doctype']}.{field}")
+			else:
+				fresh[field] = generator
+				have.add((entry["doctype"], field))
+		if fresh:
+			out["scrub"]["mask"].append({"doctype": entry["doctype"], "fields": fresh})
+			added += len(fresh)
+	return out, added, skipped
+
+
 def apply_deep(rules):
 	"""Return a copy of the rules with deep_clear_rows added to clear_rows (no duplicates)."""
 	out = copy.deepcopy(rules)

@@ -5,7 +5,7 @@ from frappe.commands import get_site, pass_context
 from stagesafe.core import runner
 from stagesafe.core.backups import backup_files, delete_backup_files
 from stagesafe.core.guard import GuardError, check_guard, check_live, live_window_minutes
-from stagesafe.core.rules import RulesError, apply_deep, load_rules
+from stagesafe.core.rules import RulesError, apply_deep, load_rules, merge_app_hooks
 
 
 def residual(deep):
@@ -27,6 +27,20 @@ def residual(deep):
 		"  - With the default --password-mode shared, every user shares one password, so do not expose this site to the internet.",
 	]
 	return "\n".join(lines)
+
+
+def _add_app_hooks(rules):
+	"""Merge the sanitize_fields hooks of installed apps into the rules and say what was taken."""
+	entries = frappe.get_hooks("sanitize_fields")
+	if not isinstance(entries, list) or not entries:
+		return rules
+	rules, added, skipped = merge_app_hooks(rules, entries)
+	click.echo(
+		f"Installed apps declare {added} more field(s) to mask (sanitize_fields). Use --no-app-hooks to ignore."
+	)
+	if skipped:
+		click.echo(f"  Already in your rules, kept as you set them: {', '.join(skipped)}")
+	return rules
 
 
 def _report_backups(delete, dry_run):
@@ -114,6 +128,12 @@ def _live_check(site, window, allow_live, dry_run):
 	help="Run even though a session was active recently (a fresh clone someone already logged into).",
 )
 @click.option(
+	"--no-app-hooks",
+	"no_app_hooks",
+	is_flag=True,
+	help="Ignore the sanitize_fields hooks that installed apps declare in their hooks.py.",
+)
+@click.option(
 	"--password-mode",
 	type=click.Choice(["shared", "per-user"]),
 	default="shared",
@@ -162,6 +182,7 @@ def sanitize(
 	yes_site,
 	allow_live,
 	delete_backups,
+	no_app_hooks,
 	password_mode,
 	profile,
 	rules_file,
@@ -192,6 +213,8 @@ def sanitize(
 		)
 		window = live_window_minutes(frappe.get_site_config())
 		rules = load_rules(profile, path=rules_file, allow_standalone=no_default_rules)
+		if not no_app_hooks:
+			rules = _add_app_hooks(rules)
 		if deep:
 			if not rules["isolate"]["deep_clear_rows"]:
 				raise RulesError(

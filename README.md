@@ -28,6 +28,7 @@ By default the new password for every user (Administrator included) is printed o
 | `--dry-run` | Show the plan and change nothing. Needs no confirmation. |
 | `--yes-site NAME` | Confirm the target by name (for scripts). |
 | `--deep` | Also clear history tables: Communication, Comment, Version, Activity Log, Error Log, Deleted Document and similar. Destructive. |
+| `--no-app-hooks` | Ignore the `sanitize_fields` hooks that installed apps declare (see below). |
 | `--delete-backups` | After a successful run, delete the files directly inside this site's `private/backups` folder. They hold the real data. Never touches `private/files`, subfolders or symlinks. Off by default; with `--dry-run` it only lists the files. |
 | `--rules FILE` | Your own rules. Start the file with `extends: default` to add to the shipped rules. A file without it is refused, and your rules cannot undo a shipped protection (for example re-enabling email). |
 | `--no-default-rules` | Allow a `--rules` file that does not extend the default, so none of the shipped protections apply. |
@@ -70,6 +71,20 @@ Measured 2026-12-10 on a 10 core, 15 GB laptop, Frappe v16, default MariaDB, wit
 Time grows in line with row count and memory stays flat, because rows are read and written in chunks of 1,000. Your numbers will differ with your hardware, database settings and which doctypes are big. Run `--dry-run` first, then a real run on a copy.
 
 Earlier versions did one UPDATE per row and stopped at about 100,000 rows: Frappe refuses a transaction above 200,000 write statements (`max_writes_per_transaction`). That run failed cleanly and changed nothing. All users now share one stored password hash instead of 1 hash per user, which is the same password for everyone as before.
+
+## For app developers: declare your own fields
+
+An app can say which of its fields hold personal data, in its `hooks.py`, in the same shape as a `mask` entry in a rules file:
+
+```python
+sanitize_fields = [
+	{"doctype": "Acme Client", "fields": {"contact_phone": "phone", "contact_email": "email"}},
+]
+```
+
+Generators are `address_line`, `blank`, `digits`, `email`, `first_name`, `handle`, `last_name`, `name`, `phone` and `text` (the same as in a rules file). When `sanitize` runs it merges the entries of every installed app into the rules and prints how many fields they added. Your own rules file always wins where it names the same field. A malformed entry stops the run before anything changes, with the entry number. A DocType or field that does not exist on the site is skipped and shown in the plan. `--dry-run` lists everything that will be masked, and `--no-app-hooks` ignores the hooks. Review the plan: an app can only add fields to mask, but a wrong one would change data you wanted to keep.
+
+Only fields that can be masked work: Data, Phone, Small Text, Text, Long Text, Read Only and Text Editor. Fields added through Customize Form belong to no app, so they still need a rules file.
 
 ## Safety guard
 
