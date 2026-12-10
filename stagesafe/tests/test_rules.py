@@ -1,6 +1,6 @@
 import unittest
 
-from stagesafe.core.rules import RulesError, load_rules, validate_rules
+from stagesafe.core.rules import RulesError, load_rules, merge_app_hooks, validate_rules
 
 
 class TestRules(unittest.TestCase):
@@ -228,3 +228,62 @@ class TestRulesFile(unittest.TestCase):
 			self.assertIn(field, masks["Lead"])
 		for field in ("first_name", "last_name"):
 			self.assertIn(field, masks["Customer"])
+
+
+class TestAppHooks(unittest.TestCase):
+	"""sanitize_fields hooks: apps declare fields to mask, the operator's rules always win."""
+
+	def _base(self):
+		return validate_rules(
+			{"scrub": {"mask": [{"doctype": "Contact", "fields": {"first_name": "first_name"}}]}}
+		)
+
+	def test_a_new_field_is_added(self):
+		base = self._base()
+		rules, added, skipped = merge_app_hooks(
+			base, [{"doctype": "Customer", "fields": {"mobile_no": "phone", "customer_name": "name"}}]
+		)
+		self.assertEqual(added, 2)
+		self.assertEqual(skipped, [])
+		masks = {m["doctype"]: m["fields"] for m in rules["scrub"]["mask"]}
+		self.assertEqual(masks["Customer"], {"mobile_no": "phone", "customer_name": "name"})
+		self.assertEqual(len(base["scrub"]["mask"]), 1)  # the input is not changed
+
+	def test_a_field_already_in_your_rules_is_kept_as_you_set_it(self):
+		rules, added, skipped = merge_app_hooks(
+			self._base(), [{"doctype": "Contact", "fields": {"first_name": "blank", "phone": "phone"}}]
+		)
+		self.assertEqual(added, 1)
+		self.assertEqual(skipped, ["Contact.first_name"])
+		contact = [m for m in rules["scrub"]["mask"] if m["doctype"] == "Contact"]
+		self.assertEqual(contact[0]["fields"], {"first_name": "first_name"})
+		self.assertEqual(contact[1]["fields"], {"phone": "phone"})
+
+	def test_two_apps_declaring_the_same_field_count_once(self):
+		entry = {"doctype": "Customer", "fields": {"mobile_no": "phone"}}
+		_, added, skipped = merge_app_hooks(self._base(), [entry, entry])
+		self.assertEqual(added, 1)
+		self.assertEqual(skipped, ["Customer.mobile_no"])
+
+	def test_a_bad_entry_fails_loudly_and_names_which_one(self):
+		bad_entries = [
+			{"doctype": "Customer", "fields": {"mobile_no": "no_such_generator"}},
+			{"doctype": "Customer", "fields": {"Bad Name": "phone"}},
+			{"doctype": "Customer", "fields": {}},
+			{"doctype": "", "fields": {"a": "blank"}},
+			{"doctype": "Customer", "fields": {"a": "blank"}, "extra": 1},
+			"not a mapping",
+		]
+		for bad in bad_entries:
+			with self.assertRaises(RulesError) as ctx:
+				merge_app_hooks(self._base(), [{"doctype": "A", "fields": {"x": "blank"}}, bad])
+			self.assertIn("entry 2", str(ctx.exception))
+
+	def test_hook_value_must_be_a_list(self):
+		with self.assertRaises(RulesError):
+			merge_app_hooks(self._base(), {"doctype": "Customer", "fields": {"a": "blank"}})
+
+	def test_no_entries_changes_nothing(self):
+		rules, added, skipped = merge_app_hooks(self._base(), [])
+		self.assertEqual((added, skipped), (0, []))
+		self.assertEqual(rules, self._base())

@@ -37,6 +37,21 @@ def ctx(sites):
 	return Ctx(sites)
 
 
+_probe = None
+_REAL_PROBE = cmd._minutes_since_last_session
+
+
+def setUpModule():
+	"""No test here has a database, so by default the live-site probe sees no session."""
+	global _probe
+	_probe = mock.patch.object(cmd, "_minutes_since_last_session", return_value=None)
+	_probe.start()
+
+
+def tearDownModule():
+	_probe.stop()
+
+
 def invoke(args, sites=("stg.local",), site_config=None, merged=None):
 	"""Run `sanitize` with a fake bench context. Returns (result, mocks)."""
 	fake = mock.MagicMock()
@@ -146,6 +161,7 @@ class TestSanitizeCli(unittest.TestCase):
 			self.assertIn("one password", text)
 			self.assertIn("Document names", text)
 			self.assertIn("private/backups", text)
+			self.assertIn("--delete-backups", text)
 			self.assertIn("ordinary text fields", text)
 			self.assertIn("customer_name", text)
 			self.assertIn("real person", text)
@@ -188,6 +204,238 @@ class TestSanitizeCli(unittest.TestCase):
 		self.assertTrue(load.call_args.kwargs["allow_standalone"])
 		_, _, _, load2 = invoke(["--yes-site", "stg.local"])
 		self.assertFalse(load2.call_args.kwargs["allow_standalone"])
+
+
+class TestLiveSiteCli(unittest.TestCase):
+	"""A recent session means the site looks live: refuse before the runner is touched."""
+
+	def _run(self, args, minutes, site_config=None, probe_error=None):
+		kw = {"side_effect": probe_error} if probe_error else {"return_value": minutes}
+		with mock.patch.object(cmd, "_minutes_since_last_session", **kw):
+			return invoke(args, site_config=site_config)
+
+	def test_live_looking_site_is_refused_even_with_the_right_name(self):
+		result, _, run, _ = self._run(["--yes-site", "stg.local"], minutes=2)
+		self.assertNotEqual(result.exit_code, 0)
+		self.assertIn("looks live", result.output)
+		self.assertIn("--allow-live-looking", result.output)
+		run.assert_not_called()
+
+	def test_override_flag_lets_it_run(self):
+		result, _, run, _ = self._run(["--yes-site", "stg.local", "--allow-live-looking"], minutes=2)
+		self.assertEqual(result.exit_code, 0, result.output)
+		run.assert_called_once()
+
+	def test_override_flag_alone_does_not_skip_the_site_name_check(self):
+		result, _, run, _ = self._run(["--yes-site", "wrong.local", "--allow-live-looking"], minutes=2)
+		self.assertNotEqual(result.exit_code, 0)
+		self.assertIn("not marked as staging", result.output)
+		run.assert_not_called()
+
+	def test_quiet_site_runs(self):
+		result, _, run, _ = self._run(["--yes-site", "stg.local"], minutes=120)
+		self.assertEqual(result.exit_code, 0, result.output)
+		run.assert_called_once()
+
+	def test_dry_run_warns_and_still_runs(self):
+		result, _, run, _ = self._run(["--dry-run"], minutes=2)
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertIn("looks live", result.output)
+		self.assertTrue(run.call_args.kwargs["dry_run"])
+
+	def test_window_zero_in_site_config_skips_the_probe(self):
+		cfg = {"stagesafe_live_window_minutes": 0}
+		with mock.patch.object(cmd, "_minutes_since_last_session") as probe:
+			result, _, run, _ = invoke(["--yes-site", "stg.local"], site_config=cfg)
+		self.assertEqual(result.exit_code, 0, result.output)
+		probe.assert_not_called()
+		run.assert_called_once()
+
+	def test_bad_window_value_is_an_error_before_connecting(self):
+		cfg = {"stagesafe_live_window_minutes": "soon"}
+		result, fake, run, _ = invoke(["--yes-site", "stg.local"], site_config=cfg)
+		self.assertNotEqual(result.exit_code, 0)
+		self.assertIn("stagesafe_live_window_minutes", result.output)
+		fake.connect.assert_not_called()
+		run.assert_not_called()
+
+	def test_failed_probe_warns_and_continues(self):
+		result, _, run, _ = self._run(
+			["--yes-site", "stg.local"], minutes=None, probe_error=RuntimeError("no table")
+		)
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertIn("could not check", result.output)
+		run.assert_called_once()
+
+
+class TestScanCli(unittest.TestCase):
+	def _invoke(self, args, sites=("stg.local",)):
+		fake = mock.MagicMock()
+		fake.get_hooks.return_value = []
+		with (
+			mock.patch.object(cmd, "frappe", fake),
+			mock.patch.object(cmd.scan, "text_columns", return_value={"tabA": ["x"], "tabB": ["y"]}),
+			mock.patch.object(cmd.scan, "scan", return_value=[("tabA", "x", 4, 0, 10)]) as scan_mock,
+		):
+			result = CliRunner().invoke(cmd.scan_command, args, obj=ctx(sites))
+		return result, fake, scan_mock
+
+	def test_it_prints_the_report_and_changes_nothing(self):
+		result, fake, scan_mock = self._invoke([])
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertIn("tabA.x: 4 email-like", result.output)
+		self.assertIn("Scanned 2 table(s)", result.output)
+		fake.db.commit.assert_not_called()
+		self.assertEqual(scan_mock.call_args.kwargs["sample"], 20000)
+
+	def test_options_are_passed_through(self):
+		_, _, scan_mock = self._invoke(["--sample", "0", "--table", "tabA"])
+		self.assertEqual(scan_mock.call_args.kwargs["sample"], 0)
+		self.assertEqual(scan_mock.call_args.kwargs["only"], {"tabA"})
+
+	def test_more_than_one_site_is_refused(self):
+		result, fake, _ = self._invoke([], sites=("a.local", "b.local"))
+		self.assertNotEqual(result.exit_code, 0)
+		self.assertIn("exactly one site", result.output)
+		fake.connect.assert_not_called()
+
+
+class TestAppHooksCli(unittest.TestCase):
+	def setUp(self):
+		self.ENTRY = {"doctype": "Acme Client", "fields": {"contact_phone": "phone"}}
+
+	def _run(self, args, entries):
+		fake = mock.MagicMock()
+		fake.get_file_json.return_value = {}
+		fake.get_site_config.return_value = {}
+		fake.get_hooks.return_value = entries
+		with mock.patch.object(cmd, "frappe", fake), mock.patch.object(cmd.runner, "run") as run:
+			result = CliRunner().invoke(cmd.sanitize, args, obj=ctx(["stg.local"]))
+		return result, run
+
+	def _masked(self, run):
+		return {m["doctype"] for m in run.call_args.args[0]["scrub"]["mask"]}
+
+	def test_app_fields_are_added_to_the_rules_and_announced(self):
+		result, run = self._run(["--yes-site", "stg.local"], [self.ENTRY])
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertIn("Installed apps declare 1 more field(s)", result.output)
+		self.assertIn("Acme Client", self._masked(run))
+
+	def test_no_app_hooks_flag_ignores_them(self):
+		result, run = self._run(["--yes-site", "stg.local", "--no-app-hooks"], [self.ENTRY])
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertNotIn("Acme Client", self._masked(run))
+		self.assertNotIn("Installed apps declare", result.output)
+
+	def test_no_hooks_declared_says_nothing(self):
+		result, _ = self._run(["--yes-site", "stg.local"], [])
+		self.assertNotIn("Installed apps declare", result.output)
+
+	def test_a_malformed_hook_stops_the_run_before_anything_is_changed(self):
+		bad = {"doctype": "Acme Client", "fields": {"contact_phone": "nope"}}
+		result, run = self._run(["--yes-site", "stg.local"], [bad])
+		self.assertNotEqual(result.exit_code, 0)
+		self.assertIn("sanitize_fields hook entry 1 is invalid", result.output)
+		run.assert_not_called()
+
+	def test_the_dry_run_shows_app_fields_too(self):
+		_, run = self._run(["--dry-run"], [self.ENTRY])
+		self.assertIn("Acme Client", self._masked(run))
+
+
+class TestPasswordModeCli(unittest.TestCase):
+	def test_mode_is_passed_to_the_runner(self):
+		_, _, run, _ = invoke(["--yes-site", "stg.local", "--password-mode", "per-user"])
+		self.assertEqual(run.call_args.kwargs["password_mode"], "per-user")
+		_, _, run2, _ = invoke(["--yes-site", "stg.local"])
+		self.assertEqual(run2.call_args.kwargs["password_mode"], "shared")
+
+	def test_user_password_cannot_be_combined_with_per_user_mode(self):
+		result, fake, run, _ = invoke(
+			["--yes-site", "stg.local", "--password-mode", "per-user", "--user-password", "Pw!1234567890"]
+		)
+		self.assertNotEqual(result.exit_code, 0)
+		self.assertIn("cannot be used with --password-mode per-user", result.output)
+		fake.init.assert_not_called()
+		run.assert_not_called()
+
+
+class TestBackupsCli(unittest.TestCase):
+	"""--delete-backups removes backup files only after a successful, committed run."""
+
+	def _run(self, args, files=("/x/private/backups/a.sql.gz",), run_error=None):
+		fake = mock.MagicMock()
+		fake.get_file_json.return_value = {}
+		fake.get_site_config.return_value = {}
+		fake.get_site_path.return_value = "/x"
+		with (
+			mock.patch.object(cmd, "frappe", fake),
+			mock.patch.object(cmd, "backup_files", return_value=list(files)),
+			mock.patch.object(cmd, "delete_backup_files", return_value=(list(files), [])) as delete,
+			mock.patch.object(cmd.runner, "run", side_effect=run_error),
+		):
+			result = CliRunner().invoke(cmd.sanitize, args, obj=ctx(["stg.local"]))
+		return result, delete
+
+	def test_default_run_only_reports_the_files_and_deletes_nothing(self):
+		result, delete = self._run(["--yes-site", "stg.local"])
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertIn("1 backup file(s) still hold the real data", result.output)
+		delete.assert_not_called()
+
+	def test_flag_deletes_after_a_successful_run(self):
+		result, delete = self._run(["--yes-site", "stg.local", "--delete-backups"])
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertIn("Deleted 1 backup file(s)", result.output)
+		delete.assert_called_once()
+
+	def test_a_failed_run_never_deletes_anything(self):
+		result, delete = self._run(
+			["--yes-site", "stg.local", "--delete-backups"], run_error=cmd.runner.PreCommitError("boom")
+		)
+		self.assertNotEqual(result.exit_code, 0)
+		delete.assert_not_called()
+
+	def test_dry_run_with_the_flag_only_says_what_it_would_do(self):
+		result, delete = self._run(["--dry-run", "--delete-backups"])
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertIn("would delete", result.output)
+		delete.assert_not_called()
+
+	def test_no_backup_files_prints_nothing_extra(self):
+		result, delete = self._run(["--yes-site", "stg.local", "--delete-backups"], files=())
+		self.assertNotIn("backup file(s)", result.output)
+		delete.assert_not_called()
+
+
+class TestSessionProbe(unittest.TestCase):
+	"""The real probe function with a fake database, so the time maths is checked."""
+
+	def _probe(self, last):
+		import datetime
+
+		fake = mock.MagicMock()
+		fake.db.sql.return_value = [[last]]
+		now = datetime.datetime(2026, 12, 10, 12, 0, 0)
+		with (
+			mock.patch.object(cmd, "frappe", fake),
+			mock.patch("frappe.utils.now_datetime", return_value=now),
+		):
+			return _REAL_PROBE()
+
+	def test_minutes_since_the_newest_session(self):
+		import datetime
+
+		self.assertAlmostEqual(self._probe(datetime.datetime(2026, 12, 10, 11, 45, 0)), 15.0)
+
+	def test_no_session_is_none(self):
+		self.assertIsNone(self._probe(None))
+
+	def test_a_future_timestamp_counts_as_now_not_negative(self):
+		import datetime
+
+		self.assertEqual(self._probe(datetime.datetime(2026, 12, 10, 12, 5, 0)), 0)
 
 
 class TestProtectCli(unittest.TestCase):
