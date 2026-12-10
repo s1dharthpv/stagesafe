@@ -53,7 +53,21 @@ Read this before sharing a sanitized site.
 - Files and attachments, free-text fields and custom fields that are not in the rules, dates of birth, salary amounts, names typed into documents. `customer_name` and `supplier_name` are left alone, so for an individual they are a real person's name.
 - Every user shares one password, so do not expose the site to the internet.
 - The restored backup file is still on disk in the site's `private/backups` folder (and `private/files` if you restored files). Delete it.
-- Large sites: masking is row by row in one transaction and has only been tested on small data.
+- Very large sites: masking runs in one transaction, so a failure rolls back everything. Measured on a generated Frappe-only site (see Performance below). Not measured: ERPNext-sized data (invoices, ledger entries), `--deep` on huge history tables, or MariaDB tuned differently from a default install.
+
+## Performance
+
+Measured 2026-12-10 on a 10 core, 15 GB laptop, Frappe v16, default MariaDB, with fake data: N Contacts (each with one email and one phone row), N Addresses, N/10 Users, N Comments, N Communications. A normal `sanitize` run with the default rules, one transaction, one committed result.
+
+| N | Time | Peak memory |
+|---|---|---|
+| 10,000 | 12 s | 110 MB |
+| 100,000 | 86 s | 112 MB |
+| 1,000,000 | 13.7 min | 124 MB |
+
+Time grows in line with row count and memory stays flat, because rows are read and written in chunks of 1,000. Your numbers will differ with your hardware, database settings and which doctypes are big. Run `--dry-run` first, then a real run on a copy.
+
+Earlier versions did one UPDATE per row and stopped at about 100,000 rows: Frappe refuses a transaction above 200,000 write statements (`max_writes_per_transaction`). That run failed cleanly and changed nothing. All users now share one stored password hash instead of 1 hash per user, which is the same password for everyone as before.
 
 ## Safety guard
 

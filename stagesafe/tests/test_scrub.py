@@ -27,6 +27,58 @@ def make_contact(first, email):
 	).insert(ignore_permissions=True)
 
 
+class TestScrubInChunks(IntegrationTestCase):
+	"""Masking reads and writes in chunks: every row is done once, and the write count stays small."""
+
+	def _run(self, n, chunk):
+		from unittest import mock
+
+		names = [make_contact(f"Chunky{i}", f"chunky{i}@realcompany.com").name for i in range(n)]
+		r = rules(
+			reset_passwords=False, mask=[{"doctype": "Contact", "fields": {"first_name": "first_name"}}]
+		)
+		plan = scrub.build_plan(r)
+		before = frappe.db.transaction_writes
+		with mock.patch.object(scrub, "CHUNK", chunk):
+			scrub.apply_plan(plan, "salt", "unused")
+		writes = frappe.db.transaction_writes - before
+		after = [frappe.db.get_value("Contact", n_, "first_name") for n_ in names]
+		return names, after, writes, plan[0].count
+
+	def test_a_table_larger_than_one_chunk_is_masked_completely(self):
+		_, after, _, _ = self._run(7, 3)
+		self.assertFalse([a for a in after if str(a).startswith("Chunky")])  # none left unmasked
+		self.assertTrue(all(after))
+
+	def test_a_table_that_is_an_exact_multiple_of_the_chunk_size(self):
+		_, after, _, _ = self._run(6, 3)
+		self.assertFalse([a for a in after if str(a).startswith("Chunky")])
+
+	def test_write_statements_do_not_grow_with_the_row_count(self):
+		# Frappe refuses a transaction above 200,000 write statements. One per row hit that near 100k rows.
+		_, _, writes, count = self._run(9, 3)
+		self.assertGreaterEqual(count, 9)
+		self.assertLess(writes, count)  # far fewer statements than rows
+
+	def test_same_input_gives_the_same_masked_value_whatever_the_chunk_size(self):
+		a = make_contact("Stable", "stable@realcompany.com")
+		r = rules(
+			reset_passwords=False, mask=[{"doctype": "Contact", "fields": {"first_name": "first_name"}}]
+		)
+		from unittest import mock
+
+		scrub.apply_plan(scrub.build_plan(r), "salt", "unused")
+		one = frappe.db.get_value("Contact", a.name, "first_name")
+		frappe.db.set_value("Contact", a.name, "first_name", "Stable")
+		with mock.patch.object(scrub, "CHUNK", 1):
+			scrub.apply_plan(scrub.build_plan(r), "salt", "unused")
+		self.assertEqual(frappe.db.get_value("Contact", a.name, "first_name"), one)
+
+	def test_an_unsafe_name_in_the_rules_is_refused(self):
+		with self.assertRaises(ValueError):
+			scrub._write_chunk("Contact`; drop table x; --", "first_name", [("a", "b")])
+
+
 class TestScrub(IntegrationTestCase):
 	def test_mask_changes_listed_fields_only_and_hides_originals(self):
 		c = make_contact("Alice", "alice@realcompany.com")
