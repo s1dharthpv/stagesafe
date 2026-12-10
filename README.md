@@ -57,7 +57,9 @@ Read this before sharing a sanitized site.
 
 ## Safety guard
 
-`sanitize` works on exactly one site, and refuses unless that site's own `site_config.json` has `"stagesafe_allow": true` or you type the exact site name. A site with `stagesafe_block` (set by `sanitize-protect`) is always refused. The guard is open by default: nothing detects that a site looks like production, so run `sanitize-protect` on yours.
+`sanitize` works on exactly one site, and refuses unless that site's own `site_config.json` has `"stagesafe_allow": true` or you type the exact site name. A site with `stagesafe_block` (set by `sanitize-protect`) is always refused. The guard is open by default, so run `sanitize-protect` on your production site.
+
+As a second net, `sanitize` also refuses when a session on the site was updated in the last 15 minutes: a restored clone is frozen in time, a production site keeps moving. If you really are sanitizing a fresh clone that someone already logged into, add `--allow-live-looking` (`--yes-site` does not override this). `--dry-run` only warns. Change the window with `bench --site <site> set-config stagesafe_live_window_minutes 60`, or set it to 0 to switch the check off. It does not detect a quiet production site with no recent session, so it does not replace `sanitize-protect`.
 
 If a step fails before the commit, everything is rolled back. If a step fails after it, the message says the changes are committed, names each step that failed, and gives the commands to finish by hand (then restart the bench processes so running workers drop their caches).
 

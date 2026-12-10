@@ -6,10 +6,15 @@ Rules (docs/DESIGN.md section 5):
   In common_site_config.json it would allow every site on the bench, so it is ignored there.
 - Otherwise the operator must type the exact site name (or pass --yes-site).
 - A read-only run (--dry-run) writes nothing, so it only honours the block flag.
+- A live-site check (check_live) refuses when a session was active a moment ago: a restored clone is
+  frozen in time, a production site keeps moving. It needs a separate flag to override, which
+  --yes-site does not satisfy.
 """
 
 BLOCK_KEY = "stagesafe_block"
 ALLOW_KEY = "stagesafe_allow"
+WINDOW_KEY = "stagesafe_live_window_minutes"
+DEFAULT_LIVE_WINDOW_MINUTES = 15
 
 
 class GuardError(Exception):
@@ -47,3 +52,34 @@ def check_guard(site, conf, confirm=None, prompt=None, own_conf=None, read_only=
 			f"{site} is not marked as staging ({ALLOW_KEY}) and the site name was not confirmed. "
 			f"Nothing was changed.{hint}"
 		)
+
+
+def live_window_minutes(conf):
+	"""Minutes of recent session activity that make a site look live. 0 switches the check off."""
+	value = conf.get(WINDOW_KEY, DEFAULT_LIVE_WINDOW_MINUTES)
+	if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+		raise GuardError(f"{WINDOW_KEY} must be a whole number of minutes, 0 or more (got {value!r}).")
+	return value
+
+
+def check_live(site, minutes_since_activity, window, allow_live=False, read_only=False):
+	"""Refuse when the site looks live. Returns a warning text for a dry run, else None.
+
+	minutes_since_activity: minutes since the newest session was updated, or None if there is none.
+	Quiet production sites (no session in the window) are NOT detected: sanitize-protect is the real
+	protection, this is a second net.
+	"""
+	if window == 0 or minutes_since_activity is None or minutes_since_activity > window:
+		return None
+	text = (
+		f"{site} looks live: a session was active {minutes_since_activity:.0f} minute(s) ago "
+		f"(window {window} min). A restored clone has no new activity."
+	)
+	if read_only:
+		return text + " (dry run, nothing changed)"
+	if allow_live:
+		return None
+	raise GuardError(
+		text + " Refusing to sanitize. If this really is a fresh clone (for example a tester logged in "
+		"after the restore), run again with --allow-live-looking. --yes-site does not override this."
+	)

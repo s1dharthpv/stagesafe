@@ -3,7 +3,7 @@ import frappe
 from frappe.commands import get_site, pass_context
 
 from stagesafe.core import runner
-from stagesafe.core.guard import GuardError, check_guard
+from stagesafe.core.guard import GuardError, check_guard, check_live, live_window_minutes
 from stagesafe.core.rules import RulesError, apply_deep, load_rules
 
 
@@ -54,9 +54,42 @@ def _read_own_site_config():
 	return data
 
 
+def _minutes_since_last_session():
+	"""Minutes since the newest session was updated, or None if there is no session.
+
+	Needs an open database connection. Raises on a database error; the caller decides what that means.
+	"""
+	from frappe.utils import get_datetime, now_datetime
+
+	last = frappe.db.sql("select max(lastupdate) from `tabSessions`")[0][0]
+	if not last:
+		return None
+	return max((now_datetime() - get_datetime(last)).total_seconds() / 60, 0)
+
+
+def _live_check(site, window, allow_live, dry_run):
+	"""Refuse a live-looking site before anything is written. A failed probe warns and goes on."""
+	if window == 0:
+		return
+	try:
+		minutes = _minutes_since_last_session()
+	except Exception as e:
+		click.echo(f"Warning: could not check whether {site} looks live ({e}). Check it yourself.")
+		return
+	warning = check_live(site, minutes, window, allow_live=allow_live, read_only=dry_run)
+	if warning:
+		click.echo(f"Warning: {warning}")
+
+
 @click.command("sanitize")
 @click.option("--dry-run", is_flag=True, help="Show the plan and change nothing.")
 @click.option("--yes-site", default=None, help="Confirm by passing the exact site name (for CI).")
+@click.option(
+	"--allow-live-looking",
+	"allow_live",
+	is_flag=True,
+	help="Run even though a session was active recently (a fresh clone someone already logged into).",
+)
 @click.option("--profile", default="default", show_default=True, help="Shipped rules profile to use.")
 @click.option(
 	"--rules",
@@ -89,7 +122,17 @@ def _read_own_site_config():
 )
 @pass_context
 def sanitize(
-	context, dry_run, yes_site, profile, rules_file, no_default_rules, strict, user_password, seed, deep
+	context,
+	dry_run,
+	yes_site,
+	allow_live,
+	profile,
+	rules_file,
+	no_default_rules,
+	strict,
+	user_password,
+	seed,
+	deep,
 ):
 	"""Make a restored copy of production safe to use as staging."""
 	_require_one_site(context, "sanitize")
@@ -106,6 +149,7 @@ def sanitize(
 			own_conf=own_conf,
 			read_only=dry_run,
 		)
+		window = live_window_minutes(frappe.get_site_config())
 		rules = load_rules(profile, path=rules_file, allow_standalone=no_default_rules)
 		if deep:
 			if not rules["isolate"]["deep_clear_rows"]:
@@ -120,6 +164,7 @@ def sanitize(
 
 	frappe.connect()
 	try:
+		_live_check(site, window, allow_live, dry_run)
 		runner.run(
 			rules,
 			dry_run=dry_run,
@@ -131,6 +176,8 @@ def sanitize(
 		)
 		if not dry_run:
 			click.echo(residual(deep))
+	except GuardError as e:
+		raise click.ClickException(str(e))
 	except runner.PreCommitError as e:
 		raise click.ClickException(f"Failed before commit, rolled back, nothing was changed. ({e})")
 	except runner.PostCommitError as e:

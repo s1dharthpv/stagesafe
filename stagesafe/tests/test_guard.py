@@ -1,6 +1,6 @@
 import unittest
 
-from stagesafe.core.guard import GuardError, check_guard
+from stagesafe.core.guard import GuardError, check_guard, check_live, live_window_minutes
 
 
 class TestGuard(unittest.TestCase):
@@ -56,3 +56,38 @@ class TestGuard(unittest.TestCase):
 		self.assertIsNone(check_guard("stg.local", {}, read_only=True))
 		with self.assertRaises(GuardError):
 			check_guard("p.local", {"stagesafe_block": True}, read_only=True)
+
+
+class TestLiveCheck(unittest.TestCase):
+	def test_recent_session_refuses(self):
+		with self.assertRaises(GuardError) as ctx:
+			check_live("p.local", 3, 15)
+		self.assertIn("--allow-live-looking", str(ctx.exception))
+		self.assertIn("--yes-site does not override", str(ctx.exception))
+
+	def test_old_or_missing_session_passes(self):
+		self.assertIsNone(check_live("s.local", 16, 15))
+		self.assertIsNone(check_live("s.local", None, 15))
+
+	def test_exactly_on_the_window_edge_still_refuses(self):
+		with self.assertRaises(GuardError):
+			check_live("p.local", 15, 15)
+
+	def test_override_flag_passes(self):
+		self.assertIsNone(check_live("p.local", 3, 15, allow_live=True))
+
+	def test_dry_run_warns_and_never_refuses(self):
+		text = check_live("p.local", 3, 15, read_only=True)
+		self.assertIn("looks live", text)
+		self.assertIn("nothing changed", text)
+
+	def test_zero_window_switches_the_check_off(self):
+		self.assertIsNone(check_live("p.local", 0, 0))
+
+	def test_window_default_and_validation(self):
+		self.assertEqual(live_window_minutes({}), 15)
+		self.assertEqual(live_window_minutes({"stagesafe_live_window_minutes": 60}), 60)
+		self.assertEqual(live_window_minutes({"stagesafe_live_window_minutes": 0}), 0)
+		for bad in (-1, "15", 1.5, True, None):
+			with self.assertRaises(GuardError):
+				live_window_minutes({"stagesafe_live_window_minutes": bad})

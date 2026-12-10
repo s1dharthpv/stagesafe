@@ -37,6 +37,21 @@ def ctx(sites):
 	return Ctx(sites)
 
 
+_probe = None
+_REAL_PROBE = cmd._minutes_since_last_session
+
+
+def setUpModule():
+	"""No test here has a database, so by default the live-site probe sees no session."""
+	global _probe
+	_probe = mock.patch.object(cmd, "_minutes_since_last_session", return_value=None)
+	_probe.start()
+
+
+def tearDownModule():
+	_probe.stop()
+
+
 def invoke(args, sites=("stg.local",), site_config=None, merged=None):
 	"""Run `sanitize` with a fake bench context. Returns (result, mocks)."""
 	fake = mock.MagicMock()
@@ -188,6 +203,97 @@ class TestSanitizeCli(unittest.TestCase):
 		self.assertTrue(load.call_args.kwargs["allow_standalone"])
 		_, _, _, load2 = invoke(["--yes-site", "stg.local"])
 		self.assertFalse(load2.call_args.kwargs["allow_standalone"])
+
+
+class TestLiveSiteCli(unittest.TestCase):
+	"""A recent session means the site looks live: refuse before the runner is touched."""
+
+	def _run(self, args, minutes, site_config=None, probe_error=None):
+		kw = {"side_effect": probe_error} if probe_error else {"return_value": minutes}
+		with mock.patch.object(cmd, "_minutes_since_last_session", **kw):
+			return invoke(args, site_config=site_config)
+
+	def test_live_looking_site_is_refused_even_with_the_right_name(self):
+		result, _, run, _ = self._run(["--yes-site", "stg.local"], minutes=2)
+		self.assertNotEqual(result.exit_code, 0)
+		self.assertIn("looks live", result.output)
+		self.assertIn("--allow-live-looking", result.output)
+		run.assert_not_called()
+
+	def test_override_flag_lets_it_run(self):
+		result, _, run, _ = self._run(["--yes-site", "stg.local", "--allow-live-looking"], minutes=2)
+		self.assertEqual(result.exit_code, 0, result.output)
+		run.assert_called_once()
+
+	def test_override_flag_alone_does_not_skip_the_site_name_check(self):
+		result, _, run, _ = self._run(["--yes-site", "wrong.local", "--allow-live-looking"], minutes=2)
+		self.assertNotEqual(result.exit_code, 0)
+		self.assertIn("not marked as staging", result.output)
+		run.assert_not_called()
+
+	def test_quiet_site_runs(self):
+		result, _, run, _ = self._run(["--yes-site", "stg.local"], minutes=120)
+		self.assertEqual(result.exit_code, 0, result.output)
+		run.assert_called_once()
+
+	def test_dry_run_warns_and_still_runs(self):
+		result, _, run, _ = self._run(["--dry-run"], minutes=2)
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertIn("looks live", result.output)
+		self.assertTrue(run.call_args.kwargs["dry_run"])
+
+	def test_window_zero_in_site_config_skips_the_probe(self):
+		cfg = {"stagesafe_live_window_minutes": 0}
+		with mock.patch.object(cmd, "_minutes_since_last_session") as probe:
+			result, _, run, _ = invoke(["--yes-site", "stg.local"], site_config=cfg)
+		self.assertEqual(result.exit_code, 0, result.output)
+		probe.assert_not_called()
+		run.assert_called_once()
+
+	def test_bad_window_value_is_an_error_before_connecting(self):
+		cfg = {"stagesafe_live_window_minutes": "soon"}
+		result, fake, run, _ = invoke(["--yes-site", "stg.local"], site_config=cfg)
+		self.assertNotEqual(result.exit_code, 0)
+		self.assertIn("stagesafe_live_window_minutes", result.output)
+		fake.connect.assert_not_called()
+		run.assert_not_called()
+
+	def test_failed_probe_warns_and_continues(self):
+		result, _, run, _ = self._run(
+			["--yes-site", "stg.local"], minutes=None, probe_error=RuntimeError("no table")
+		)
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertIn("could not check", result.output)
+		run.assert_called_once()
+
+
+class TestSessionProbe(unittest.TestCase):
+	"""The real probe function with a fake database, so the time maths is checked."""
+
+	def _probe(self, last):
+		import datetime
+
+		fake = mock.MagicMock()
+		fake.db.sql.return_value = [[last]]
+		now = datetime.datetime(2026, 12, 10, 12, 0, 0)
+		with (
+			mock.patch.object(cmd, "frappe", fake),
+			mock.patch("frappe.utils.now_datetime", return_value=now),
+		):
+			return _REAL_PROBE()
+
+	def test_minutes_since_the_newest_session(self):
+		import datetime
+
+		self.assertAlmostEqual(self._probe(datetime.datetime(2026, 12, 10, 11, 45, 0)), 15.0)
+
+	def test_no_session_is_none(self):
+		self.assertIsNone(self._probe(None))
+
+	def test_a_future_timestamp_counts_as_now_not_negative(self):
+		import datetime
+
+		self.assertEqual(self._probe(datetime.datetime(2026, 12, 10, 12, 5, 0)), 0)
 
 
 class TestProtectCli(unittest.TestCase):
